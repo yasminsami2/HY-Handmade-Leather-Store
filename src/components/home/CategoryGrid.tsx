@@ -6,7 +6,7 @@ import type { Category } from "@/types";
 
 export function CategoryGrid({ primary, more }: { primary: Category[]; more: Category[] }) {
   return (
-    <section className="section-y">
+    <section className="ambient-categories section-y">
       <Container>
         <div>
           <SectionHeading title="Shop by Category" intro="From everyday carry to statement bags, every piece is cut and finished by hand." href="/shop" hrefLabel="Shop all products" />
@@ -15,7 +15,7 @@ export function CategoryGrid({ primary, more }: { primary: Category[]; more: Cat
           {primary.map((c) => (
             <li key={c.slug}>
               <Link href={`/shop?category=${c.slug}`} className="group block">
-                <div className="relative aspect-[3/4] overflow-hidden bg-sand/50">
+                <div className="ambient-image-frame category-image-light relative aspect-[3/4] overflow-hidden bg-sand/50">
                   <SmartImage
                     src={c.image}
                     alt={c.name}

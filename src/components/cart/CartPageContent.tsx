@@ -5,23 +5,27 @@ import { useMemo } from "react";
 import { Minus, Plus, Trash2 } from "lucide-react";
 import { Container } from "@/components/shared/Container";
 import { useCart } from "@/context/CartContext";
-import { products } from "@/data/products";
-import { siteConfig } from "@/lib/site";
 import { formatPrice } from "@/utils/format";
+import { useStoreProducts } from "@/hooks/useStoreProducts";
 
-export function CartPageContent() {
+export function CartPageContent({
+  shippingSettings,
+}: {
+  shippingSettings: { freeShippingThreshold: number; flatShippingRate: number };
+}) {
   const { items, hydrated, updateQuantity, removeItem } = useCart();
+  const { products, loading: productsLoading, error: productsError } = useStoreProducts(items.map((item) => item.productId));
   const lines = useMemo(() => items.flatMap((item) => {
     const product = products.find((candidate) => candidate.id === item.productId);
     return product ? [{ item, product }] : [];
   }), [items]);
   const subtotal = lines.reduce((sum, { item, product }) => sum + (product.discountPrice ?? product.price) * item.quantity, 0);
-  const shipping = subtotal === 0 || subtotal >= siteConfig.shipping.freeShippingThreshold ? 0 : siteConfig.shipping.flatRate;
+  const shipping = subtotal === 0 || subtotal >= shippingSettings.freeShippingThreshold ? 0 : shippingSettings.flatShippingRate;
 
   return (
     <main id="main"><Container className="py-12 sm:py-16">
       <p className="text-sm text-leather">Your selection</p><h1 className="mt-2 text-display-lg">Shopping cart</h1>
-      {!hydrated ? <p className="mt-8 text-ink/70">Loading your cart…</p> : !lines.length ? (
+      {productsError ? <p className="mt-8 text-sm text-red-800" role="alert">{productsError}</p> : !hydrated || productsLoading ? <p className="mt-8 text-ink/70">Loading your cart…</p> : !lines.length ? (
         <div className="mt-10 border-y border-sand py-14 text-center">
           <h2 className="font-display text-2xl">Your cart is waiting for something special.</h2>
           <Link href="/shop" className="btn btn-primary mt-6">Explore the collection</Link>
@@ -59,7 +63,7 @@ export function CartPageContent() {
               <p className="flex justify-between"><span>Delivery</span><span>{shipping ? formatPrice(shipping) : "Free"}</span></p>
               <p className="flex justify-between border-t border-sand pt-4 text-base font-medium"><span>Total</span><span>{formatPrice(subtotal + shipping)}</span></p>
             </div>
-            {subtotal > 0 && subtotal < siteConfig.shipping.freeShippingThreshold ? <p className="mt-4 text-sm text-ink/60">Free delivery from {formatPrice(siteConfig.shipping.freeShippingThreshold)}.</p> : null}
+            {subtotal > 0 && subtotal < shippingSettings.freeShippingThreshold ? <p className="mt-4 text-sm text-ink/60">Free delivery from {formatPrice(shippingSettings.freeShippingThreshold)}.</p> : null}
             <Link href="/checkout" className="btn btn-primary mt-6 w-full">Continue to checkout</Link>
             <Link href="/shop" className="mt-4 block text-center text-sm underline underline-offset-4">Continue shopping</Link>
           </aside>

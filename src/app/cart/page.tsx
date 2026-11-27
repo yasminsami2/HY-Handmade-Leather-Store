@@ -1,5 +1,7 @@
 import { CartPageContent } from "@/components/cart/CartPageContent";
+import { getSiteContent } from "@/services/siteContentService";
 
-export default function CartPage() {
-  return <CartPageContent />;
+export default async function CartPage() {
+  const settings = await getSiteContent("settings");
+  return <CartPageContent shippingSettings={settings} />;
 }

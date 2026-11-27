@@ -7,7 +7,7 @@ export function BrandStory() {
     <section className="section-y bg-sand/40">
       <Container className="grid items-center gap-12 lg:grid-cols-12 lg:gap-16">
         <div className="relative lg:col-span-6">
-          <div className="relative aspect-[4/5] overflow-hidden bg-sand">
+          <div className="ambient-image-frame collection-image-light relative aspect-[4/5] overflow-hidden bg-sand">
             <SmartImage
               src="/images/story/workshop.jpg"
               alt="A craftsman stitching a leather wallet by hand"

@@ -2,21 +2,20 @@ import { Instagram } from "lucide-react";
 import { Container } from "@/components/shared/Container";
 import { SectionHeading } from "@/components/shared/SectionHeading";
 import { SmartImage } from "@/components/shared/SmartImage";
-import { siteConfig } from "@/lib/site";
 
 const tiles = [1, 2, 3, 4, 5, 6].map((n) => ({
   src: `/images/gallery/gallery-${n}.jpg`,
   alt: `HY handmade leather, photo ${n} from our Instagram`,
 }));
 
-export function InstagramGallery() {
+export function InstagramGallery({ instagram, instagramHandle }: { instagram: string; instagramHandle: string }) {
   return (
     <section className="section-y bg-paper">
       <Container>
         <SectionHeading
-          title={`Follow ${siteConfig.social.instagramHandle}`}
+          title={`Follow ${instagramHandle}`}
           intro="Behind the bench, new pieces and how our customers carry them."
-          href={siteConfig.social.instagram}
+          href={instagram}
           hrefLabel="Open Instagram"
           external
         />
@@ -24,7 +23,7 @@ export function InstagramGallery() {
           {tiles.map((t, i) => (
             <li key={t.src}>
               <a
-                href={siteConfig.social.instagram}
+                href={instagram}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="group relative block aspect-square overflow-hidden bg-sand/50"

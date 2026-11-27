@@ -1,11 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, Hanken_Grotesk } from "next/font/google";
+import { headers } from "next/headers";
 import { AnnouncementBar } from "@/components/layout/AnnouncementBar";
 import { Footer } from "@/components/layout/Footer";
 import { Header } from "@/components/layout/Header";
 import { MotionEnhancements } from "@/components/shared/MotionEnhancements";
 import { Providers } from "@/context/Providers";
 import { siteConfig } from "@/lib/site";
+import { getSiteContent } from "@/services/siteContentService";
 import "./globals.css";
 
 const display = Fraunces({ subsets: ["latin"], variable: "--font-display", display: "swap" });
@@ -31,22 +33,30 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: "#3B2419", width: "device-width", initialScale: 1 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const adminLayout = (await headers()).get("x-cms-admin-layout") === "true";
+  const [settings, announcement] = adminLayout
+    ? [null, null]
+    : await Promise.all([getSiteContent("settings"), getSiteContent("announcement")]);
   return (
     <html lang="en" className={`${display.variable} ${sans.variable}`}>
       <body>
         <Providers>
-          <a
-            href="#main"
-            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[70] focus:bg-espresso focus:px-4 focus:py-2 focus:text-cream"
-          >
-            Skip to content
-          </a>
-          <AnnouncementBar />
-          <Header />
-          <MotionEnhancements />
-          {children}
-          <Footer />
+          {adminLayout ? children : settings && announcement ? (
+            <>
+              <a
+                href="#main"
+                className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[70] focus:bg-espresso focus:px-4 focus:py-2 focus:text-cream"
+              >
+                Skip to content
+              </a>
+              <AnnouncementBar content={announcement} whatsappNumber={settings.whatsappNumber} />
+              <Header settings={settings} />
+              <MotionEnhancements />
+              {children}
+              <Footer settings={settings} />
+            </>
+          ) : children}
         </Providers>
       </body>
     </html>

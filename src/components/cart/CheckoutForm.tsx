@@ -5,20 +5,26 @@ import { useMemo, useState } from "react";
 import { Container } from "@/components/shared/Container";
 import { InputField, TextAreaField } from "@/components/shared/FormField";
 import { useCart } from "@/context/CartContext";
-import { products } from "@/data/products";
-import { siteConfig } from "@/lib/site";
 import { formatPrice } from "@/utils/format";
 import { buildWhatsAppLink } from "@/utils/whatsapp";
+import { useStoreProducts } from "@/hooks/useStoreProducts";
 
-export function CheckoutForm() {
+export function CheckoutForm({
+  shippingSettings,
+  whatsappNumber,
+}: {
+  shippingSettings: { freeShippingThreshold: number; flatShippingRate: number };
+  whatsappNumber: string;
+}) {
   const { items, hydrated } = useCart();
   const [message, setMessage] = useState("");
+  const { products, loading: productsLoading, error: productsError } = useStoreProducts(items.map((item) => item.productId));
   const lines = useMemo(() => items.flatMap((item) => {
     const product = products.find((candidate) => candidate.id === item.productId);
     return product ? [{ item, product }] : [];
   }), [items]);
   const subtotal = lines.reduce((sum, { item, product }) => sum + (product.discountPrice ?? product.price) * item.quantity, 0);
-  const shipping = subtotal === 0 || subtotal >= siteConfig.shipping.freeShippingThreshold ? 0 : siteConfig.shipping.flatRate;
+  const shipping = subtotal === 0 || subtotal >= shippingSettings.freeShippingThreshold ? 0 : shippingSettings.flatShippingRate;
 
   function prepareRequest(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -47,7 +53,7 @@ export function CheckoutForm() {
 
   return <main id="main"><Container className="py-12 sm:py-16">
     <p className="text-sm text-leather">Cash on delivery</p><h1 className="mt-2 text-display-lg">Checkout</h1>
-    {!hydrated ? <p className="mt-8 text-ink/70">Loading your cart…</p> : !lines.length ? (
+    {productsError ? <p className="mt-8 text-sm text-red-800" role="alert">{productsError}</p> : !hydrated || productsLoading ? <p className="mt-8 text-ink/70">Loading your cart…</p> : !lines.length ? (
       <div className="mt-10 border-y border-sand py-14 text-center"><h2 className="font-display text-2xl">Your cart is empty.</h2><Link href="/shop" className="btn btn-primary mt-6">Explore the collection</Link></div>
     ) : (
       <div className="mt-10 grid gap-12 lg:grid-cols-[1fr_360px]">
@@ -58,7 +64,7 @@ export function CheckoutForm() {
             <div className="mt-6 border border-sand bg-paper p-6" role="status">
               <h3 className="font-display text-xl">Your order request is ready</h3>
               <p className="mt-2 text-sm text-ink/70">Nothing has been sent or confirmed yet. Continue to WhatsApp to send your request.</p>
-              <a href={buildWhatsAppLink(message)} target="_blank" rel="noopener noreferrer" className="btn btn-primary mt-5">Send request on WhatsApp</a>
+              <a href={buildWhatsAppLink(message, whatsappNumber)} target="_blank" rel="noopener noreferrer" className="btn btn-primary mt-5">Send request on WhatsApp</a>
               <button type="button" className="ml-4 mt-5 text-sm underline underline-offset-4" onClick={() => setMessage("")}>Edit details</button>
             </div>
           ) : (

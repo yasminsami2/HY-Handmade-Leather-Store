@@ -24,7 +24,7 @@ export function ProductCard({ product, priority = false }: { product: Product; p
     <article className="product-card group relative">
       <div className="relative">
         <Link href={href} className="block" aria-label={product.name}>
-          <div className="relative aspect-[4/5] overflow-hidden bg-sand/50">
+          <div className="ambient-image-frame product-image-light relative aspect-[4/5] overflow-hidden bg-sand/50">
             <SmartImage
               src={product.images[0]}
               alt={`${product.name}, ${product.leatherType} ${getCategoryName(product.category).toLowerCase()}`}

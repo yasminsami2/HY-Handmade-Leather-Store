@@ -12,8 +12,9 @@ import { MobileMenu } from "./MobileMenu";
 import { NavigationLinks } from "./NavigationLinks";
 import { SearchOverlay } from "./SearchOverlay";
 import { countBadge, iconButton } from "./styles";
+import type { defaultSiteContent } from "@/data/siteContent";
 
-export function Header() {
+export function Header({ settings }: { settings: (typeof defaultSiteContent)["settings"] }) {
   const pathname = usePathname();
   const { count: cartCount, hydrated: cartReady } = useCart();
   const { count: wishCount, hydrated: wishReady } = useWishlist();
@@ -47,7 +48,7 @@ export function Header() {
   const showWish = wishReady && wishCount > 0;
 
   return (
-    <header className="sticky top-0 z-40 border-b border-sand bg-cream/95 backdrop-blur">
+    <header className="ambient-header sticky top-0 z-40 border-b border-sand bg-cream/95 backdrop-blur">
       <div className="container-page grid h-[68px] grid-cols-[1fr_auto_1fr] items-center">
         <div className="flex items-center">
           <button
@@ -92,6 +93,7 @@ export function Header() {
         onClose={() => setMenuOpen(false)}
         triggerRef={menuTriggerRef}
         closeButtonRef={menuCloseRef}
+        settings={settings}
       />
       <SearchOverlay open={searchOpen} onClose={() => setSearchOpen(false)} />
     </header>

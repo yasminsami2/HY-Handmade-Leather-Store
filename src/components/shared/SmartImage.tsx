@@ -20,9 +20,17 @@ interface SmartImageProps {
  * If the photo file is missing, it shows a leather-textured placeholder instead of a broken image.
  */
 export function SmartImage({ src, alt, sizes, priority, className, label }: SmartImageProps) {
-  const [status, setStatus] = useState<"checking" | "available" | "missing">("checking");
+  const isRemoteMedia = /^https:\/\/[^/]+\.supabase\.co\//i.test(src) ||
+    /^https:\/\/images\.unsplash\.com\//i.test(src);
+  const [status, setStatus] = useState<"checking" | "available" | "missing">(
+    isRemoteMedia ? "available" : "checking",
+  );
 
   useEffect(() => {
+    if (isRemoteMedia) {
+      setStatus("available");
+      return;
+    }
     let active = true;
     getImageManifest()
       .then((images) => {
@@ -34,7 +42,7 @@ export function SmartImage({ src, alt, sizes, priority, className, label }: Smar
     return () => {
       active = false;
     };
-  }, [src]);
+  }, [src, isRemoteMedia]);
 
   if (status !== "available") {
     return (

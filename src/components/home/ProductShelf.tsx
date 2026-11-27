@@ -11,12 +11,13 @@ interface ProductShelfProps {
   href: string;
   hrefLabel: string;
   tinted?: boolean;
+  spotlight?: boolean;
 }
 
-export function ProductShelf({ title, intro, products, href, hrefLabel, tinted }: ProductShelfProps) {
+export function ProductShelf({ title, intro, products, href, hrefLabel, tinted, spotlight }: ProductShelfProps) {
   if (products.length === 0) return null;
   return (
-    <section className={cn("section-y", tinted && "bg-paper")}>
+    <section className={cn("section-y", tinted && "bg-paper", spotlight && "ambient-spotlight")}>
       <Container>
         <SectionHeading title={title} intro={intro} href={href} hrefLabel={hrefLabel} />
         <ProductGrid products={products} />

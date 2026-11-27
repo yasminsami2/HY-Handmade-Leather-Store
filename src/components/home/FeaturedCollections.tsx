@@ -6,14 +6,14 @@ import type { Collection } from "@/types";
 
 export function FeaturedCollections({ collections }: { collections: Collection[] }) {
   return (
-    <section className="section-y">
+    <section className="ambient-collections section-y">
       <Container>
         <SectionHeading title="Featured Collections" intro="Three ways into the workshop." />
         <ul className="grid gap-10 md:grid-cols-3 md:gap-6 lg:gap-8">
           {collections.map((c, i) => (
             <li key={c.slug} className={i === 1 ? "md:mt-14" : undefined}>
               <Link href={`/shop?collection=${c.slug}`} className="group block">
-                <div className="relative aspect-[4/5] overflow-hidden bg-sand/50">
+                <div className="ambient-image-frame collection-image-light relative aspect-[4/5] overflow-hidden bg-sand/50">
                   <SmartImage
                     src={c.image}
                     alt={c.name}

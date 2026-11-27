@@ -5,9 +5,9 @@ import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { Facebook, Instagram, MessageCircle, X } from "lucide-react";
 import { Logo } from "@/components/shared/Logo";
-import { siteConfig } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { buildWhatsAppLink } from "@/utils/whatsapp";
+import type { defaultSiteContent } from "@/data/siteContent";
 import { iconButton } from "./styles";
 import { NavigationLinks } from "./NavigationLinks";
 
@@ -16,11 +16,13 @@ export function MobileMenu({
   onClose,
   triggerRef,
   closeButtonRef,
+  settings,
 }: {
   open: boolean;
   onClose: () => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
   closeButtonRef: RefObject<HTMLButtonElement | null>;
+  settings: (typeof defaultSiteContent)["settings"];
 }) {
   const pathname = usePathname();
   const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null);
@@ -110,18 +112,18 @@ export function MobileMenu({
         </nav>
 
         <div className="shrink-0 border-t border-sand px-5 py-4 text-sm">
-          <p className="text-ink/70">{siteConfig.contact.hours}</p>
-          <a href={`mailto:${siteConfig.contact.email}`} className="mt-1 block text-espresso underline-offset-4 hover:underline">
-            {siteConfig.contact.email}
+          <p className="text-ink/70">{settings.hours}</p>
+          <a href={`mailto:${settings.email}`} className="mt-1 block text-espresso underline-offset-4 hover:underline">
+            {settings.email}
           </a>
           <div className="mt-4 flex items-center gap-1">
-            <a href={siteConfig.social.instagram} target="_blank" rel="noopener noreferrer" aria-label="Instagram" className={iconButton}>
+            <a href={settings.instagram} target="_blank" rel="noopener noreferrer" aria-label="Instagram" className={iconButton}>
               <Instagram className="h-5 w-5" aria-hidden />
             </a>
-            <a href={siteConfig.social.facebook} target="_blank" rel="noopener noreferrer" aria-label="Facebook" className={iconButton}>
+            <a href={settings.facebook} target="_blank" rel="noopener noreferrer" aria-label="Facebook" className={iconButton}>
               <Facebook className="h-5 w-5" aria-hidden />
             </a>
-            <a href={buildWhatsAppLink()} target="_blank" rel="noopener noreferrer" aria-label="WhatsApp" className={iconButton}>
+            <a href={buildWhatsAppLink(undefined, settings.whatsappNumber)} target="_blank" rel="noopener noreferrer" aria-label="WhatsApp" className={iconButton}>
               <MessageCircle className="h-5 w-5" aria-hidden />
             </a>
           </div>

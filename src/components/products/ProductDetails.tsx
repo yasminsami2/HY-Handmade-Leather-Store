@@ -46,8 +46,13 @@ export function ProductDetails({ product, related }: { product: Product; related
         <div className="grid gap-10 lg:grid-cols-2 lg:gap-16">
           <div className="grid gap-4 sm:grid-cols-2">
             {product.images.map((image, index) => (
-              <div key={image} className="relative aspect-[4/5] overflow-hidden bg-sand/50">
+              <div key={image} className="ambient-image-frame product-detail-light relative aspect-[4/5] overflow-hidden bg-sand/50">
                 <SmartImage src={image} alt={`${product.name}${index ? ", alternate view" : ""}`} label={product.name} sizes="(min-width: 1024px) 25vw, 50vw" priority={index === 0} />
+              </div>
+            ))}
+            {(product.videoUrls ?? []).map((video) => (
+              <div key={video} className="relative aspect-[4/5] overflow-hidden bg-ink">
+                <video src={video} controls playsInline preload="metadata" className="h-full w-full object-contain" aria-label={`${product.name} product video`} />
               </div>
             ))}
           </div>

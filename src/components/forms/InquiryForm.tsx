@@ -4,7 +4,13 @@ import { useState } from "react";
 import { InputField, TextAreaField } from "@/components/shared/FormField";
 import { buildWhatsAppLink } from "@/utils/whatsapp";
 
-export function InquiryForm({ customOrder = false }: { customOrder?: boolean }) {
+export function InquiryForm({
+  customOrder = false,
+  whatsappNumber,
+}: {
+  customOrder?: boolean;
+  whatsappNumber?: string;
+}) {
   const [message, setMessage] = useState("");
 
   function prepareMessage(event: React.FormEvent<HTMLFormElement>) {
@@ -26,7 +32,7 @@ export function InquiryForm({ customOrder = false }: { customOrder?: boolean }) 
   if (message) return <div className="border border-sand bg-paper p-6" role="status">
     <h2 className="font-display text-2xl">{customOrder ? "Your request is ready" : "Your message is ready"}</h2>
     <p className="mt-2 text-sm text-ink/70">It has not been sent yet. Continue to WhatsApp to send it to HY.</p>
-    <a href={buildWhatsAppLink(message)} target="_blank" rel="noopener noreferrer" className="btn btn-primary mt-5">Continue to WhatsApp</a>
+    <a href={buildWhatsAppLink(message, whatsappNumber)} target="_blank" rel="noopener noreferrer" className="btn btn-primary mt-5">Continue to WhatsApp</a>
     <button type="button" onClick={() => setMessage("")} className="ml-4 mt-5 text-sm underline underline-offset-4">Edit message</button>
   </div>;
 

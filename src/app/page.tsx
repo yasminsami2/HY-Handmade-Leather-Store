@@ -10,6 +10,7 @@ import { Reviews } from "@/components/home/Reviews";
 import { WhyChoose } from "@/components/home/WhyChoose";
 import { reviews } from "@/data/reviews";
 import { productService } from "@/services/productService";
+import { getSiteContent } from "@/services/siteContentService";
 import type { CategorySlug } from "@/types";
 
 const primaryCategorySlugs: CategorySlug[] = [
@@ -24,16 +25,28 @@ const primaryCategorySlugs: CategorySlug[] = [
 ];
 
 export default async function HomePage() {
-  const [featured, bestSellers, newArrivals, categories, collections] = await Promise.all([
+  const [
+    featured,
+    bestSellers,
+    newArrivals,
+    categories,
+    collections,
+    homeContent,
+    settings,
+  ] = await Promise.all([
     productService.getFeatured(),
     productService.getBestSellers(),
     productService.getNewArrivals(),
     productService.getCategories(),
     productService.getCollections(),
+    getSiteContent("home"),
+    getSiteContent("settings"),
   ]);
 
   const heroProduct = featured[0];
-  const primary = primaryCategorySlugs.flatMap((slug) => categories.filter((c) => c.slug === slug));
+  const primary = primaryCategorySlugs.flatMap((slug) =>
+    categories.filter((c) => c.slug === slug),
+  );
   const more = categories.filter((c) => !primaryCategorySlugs.includes(c.slug));
   const featuredCollections = ["women", "men", "wallets"].flatMap((slug) =>
     collections.filter((c) => c.slug === slug),
@@ -41,7 +54,9 @@ export default async function HomePage() {
 
   return (
     <main id="main">
-      {heroProduct ? <Hero product={heroProduct} /> : null}
+      {heroProduct ? (
+        <Hero product={heroProduct} content={homeContent} />
+      ) : null}
       <CategoryGrid primary={primary} more={more} />
       <ProductShelf
         title="Best Sellers"
@@ -50,6 +65,7 @@ export default async function HomePage() {
         href="/shop?sort=best-selling"
         hrefLabel="Shop best sellers"
         tinted
+        spotlight
       />
       <ProductShelf
         title="New Arrivals"
@@ -63,8 +79,14 @@ export default async function HomePage() {
       <WhyChoose />
       <Craftsmanship />
       <Reviews reviews={reviews} />
-      <InstagramGallery />
-      <NewsletterSection />
+      <InstagramGallery
+        instagram={settings.instagram}
+        instagramHandle={settings.instagramHandle}
+      />
+      <NewsletterSection
+        title={homeContent.newsletterTitle}
+        description={homeContent.newsletterDescription}
+      />
     </main>
   );
 }

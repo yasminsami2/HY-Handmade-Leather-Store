@@ -16,6 +16,7 @@ export interface Category {
   name: string;
   description: string;
   image: string;
+  published?: boolean;
 }
 
 export interface ProductColor {
@@ -42,6 +43,8 @@ export interface Product {
   newArrival: boolean;
   specifications: { label: string; value: string }[];
   createdAt: string;
+  published?: boolean;
+  videoUrls?: string[];
 }
 
 export interface CartItem {
@@ -86,4 +89,5 @@ export interface Collection {
   description: string;
   categories: CategorySlug[];
   image: string;
+  published?: boolean;
 }

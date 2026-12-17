@@ -7,12 +7,14 @@ import { getCategoryName } from "@/data/categories";
 import { useCart } from "@/context/CartContext";
 import { WishlistButton } from "@/components/products/WishlistButton";
 import { ProductGrid } from "@/components/products/ProductGrid";
+import { useOfferRefresh } from "@/hooks/useOfferRefresh";
 import { SmartImage } from "@/components/shared/SmartImage";
 import { Container } from "@/components/shared/Container";
 import { formatPrice } from "@/utils/format";
 import type { Product } from "@/types";
 
 export function ProductDetails({ product, related }: { product: Product; related: Product[] }) {
+  useOfferRefresh([product, ...related]);
   const { addItem, items } = useCart();
   const [color, setColor] = useState(product.colors[0]?.name ?? "");
   const [size, setSize] = useState(product.sizes[0] ?? "");
@@ -39,7 +41,7 @@ export function ProductDetails({ product, related }: { product: Product; related
           <Link href="/shop" className="hover:text-leather">Shop</Link>
           <span className="mx-2">/</span>
           <Link href={`/shop?category=${product.category}`} className="hover:text-leather">
-            {getCategoryName(product.category)}
+            {product.categoryName ?? getCategoryName(product.category)}
           </Link>
           <span className="mx-2">/</span><span>{product.name}</span>
         </nav>
@@ -57,11 +59,11 @@ export function ProductDetails({ product, related }: { product: Product; related
             ))}
           </div>
           <div className="lg:sticky lg:top-32 lg:self-start">
-            <p className="text-sm text-leather">{getCategoryName(product.category)}</p>
+            <p className="text-sm text-leather">{product.categoryName ?? getCategoryName(product.category)}</p>
             <h1 className="mt-2 text-display-lg">{product.name}</h1>
             <p className="mt-4 flex items-baseline gap-3 text-lg">
               <span className="font-medium text-espresso">{formatPrice(product.discountPrice ?? product.price)}</span>
-              {product.discountPrice ? <s className="text-sm text-ink/50">{formatPrice(product.price)}</s> : null}
+              {product.discountPrice !== undefined ? <s className="text-sm text-ink/50">{formatPrice(product.price)}</s> : null}
             </p>
             <p className="mt-6 leading-relaxed text-ink/75">{product.description}</p>
             <p className="mt-4 text-sm text-ink/65">{product.leatherType}</p>

@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { ProductDetails } from "@/components/products/ProductDetails";
 import { productService } from "@/services/productService";
 
+export const dynamic = "force-dynamic";
+
 export async function generateMetadata({
   params,
 }: {

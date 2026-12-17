@@ -88,7 +88,7 @@ export function CheckoutForm({
           <h2 className="font-display text-2xl">Order summary</h2>
           <ul className="mt-5 space-y-3 border-b border-sand pb-5 text-sm">
             {lines.map(({ item, product }) => <li key={`${item.productId}-${item.color}-${item.size}`} className="flex justify-between gap-4">
-              <span>{product.name} · {item.color} × {item.quantity}</span><span className="shrink-0">{formatPrice((product.discountPrice ?? product.price) * item.quantity)}</span>
+              <span>{product.name} · {item.color} × {item.quantity}</span><span className="flex shrink-0 items-center gap-2">{product.discountPrice !== undefined ? <s className="text-ink/50">{formatPrice(product.price * item.quantity)}</s> : null}{formatPrice((product.discountPrice ?? product.price) * item.quantity)}</span>
             </li>)}
           </ul>
           <div className="mt-5 space-y-3 text-sm">

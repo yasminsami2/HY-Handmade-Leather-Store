@@ -1,6 +1,7 @@
 import { ShopCatalog } from "@/components/products/ShopCatalog";
-import { categories, collections } from "@/data/categories";
 import { productService } from "@/services/productService";
+
+export const dynamic = "force-dynamic";
 
 type SearchParams = {
   q?: string;
@@ -14,7 +15,9 @@ export default async function ShopPage({
 }: {
   searchParams: Promise<SearchParams>;
 }) {
-  const [products, params] = await Promise.all([productService.getAll(), searchParams]);
+  const [products, categories, collections, params] = await Promise.all([
+    productService.getAll(), productService.getCategories(), productService.getCollections(), searchParams,
+  ]);
   const catalogKey = [params.q, params.category, params.collection, params.sort].join("|");
 
   return (

@@ -17,7 +17,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
   if (auth.response) return auth.response;
   const { kind } = await params;
   if (!isTaxonomyKind(kind)) return NextResponse.json({ error: "Unknown taxonomy type." }, { status: 404 });
-  const { data, error } = await auth.client.from(kind).select("*").order("name");
+  const { data, error } = await auth.client.from(kind).select("*").order(kind === "categories" ? "display_order" : "name").order("name");
   if (error) return NextResponse.json({ error: `Could not load ${kind}: ${error.message}` }, { status: 500 });
   if (kind === "collections") {
     return NextResponse.json((data ?? []).map(({ category_slugs, ...row }) => ({
@@ -25,7 +25,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
       categories: category_slugs,
     })));
   }
-  return NextResponse.json(data);
+  return NextResponse.json((data ?? []).map(({ display_order, ...row }) => ({ ...row, ...(kind === "categories" ? { displayOrder: display_order } : {}) })));
 }
 
 export async function POST(request: Request, { params }: RouteContext) {
@@ -43,10 +43,12 @@ export async function POST(request: Request, { params }: RouteContext) {
   if (kind === "categories") {
     const parsed = categoryInputSchema.safeParse(input);
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid category." }, { status: 400 });
-    const { data, error } = await auth.client.from("categories").upsert(parsed.data).select("*").single();
+    const { displayOrder, ...category } = parsed.data;
+    const { data, error } = await auth.client.from("categories").upsert({ ...category, display_order: displayOrder }).select("*").single();
     if (error) return NextResponse.json({ error: `Could not save category: ${error.message}` }, { status: 500 });
     revalidateStorefront();
-    return NextResponse.json(data);
+    const { display_order, ...row } = data;
+    return NextResponse.json({ ...row, displayOrder: display_order });
   }
 
   const parsed = collectionInputSchema.safeParse(input);

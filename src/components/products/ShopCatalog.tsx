@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Container } from "@/components/shared/Container";
 import { ProductGrid } from "@/components/products/ProductGrid";
+import { useOfferRefresh } from "@/hooks/useOfferRefresh";
 import type { Category, Collection, Product } from "@/types";
 
 interface ShopCatalogProps {
@@ -26,6 +27,7 @@ export function ShopCatalog({
   initialSort,
 }: ShopCatalogProps) {
   const router = useRouter();
+  useOfferRefresh(products);
   const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState(initialCategory);
   const [collection, setCollection] = useState(initialCollection);

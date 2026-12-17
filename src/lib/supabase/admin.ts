@@ -1,16 +1,8 @@
 import { NextResponse } from "next/server";
-import { getAdminEmail, getSupabaseConfig } from "./config";
+import { getSupabaseConfig } from "./config";
 import { getServerSupabaseClient } from "./server";
 
 export async function requireAdmin() {
-  const expectedEmail = getAdminEmail();
-  if (!expectedEmail) {
-    return {
-      client: null,
-      response: NextResponse.json({ error: "CMS_ADMIN_EMAIL is not configured." }, { status: 503 }),
-    };
-  }
-
   if (!getSupabaseConfig()) {
     return {
       client: null,
@@ -23,7 +15,15 @@ export async function requireAdmin() {
   if (error || !user) {
     return { client: null, response: NextResponse.json({ error: "Authentication required." }, { status: 401 }) };
   }
-  if (user.email?.trim().toLowerCase() !== expectedEmail) {
+  const { data: membership, error: membershipError } = await client
+    .from("cms_admin_roles")
+    .select("role")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (membershipError) {
+    return { client: null, response: NextResponse.json({ error: "Admin roles are unavailable. Apply the latest Supabase migration." }, { status: 503 }) };
+  }
+  if (membership?.role !== "admin") {
     return { client: null, response: NextResponse.json({ error: "Administrator access required." }, { status: 403 }) };
   }
 

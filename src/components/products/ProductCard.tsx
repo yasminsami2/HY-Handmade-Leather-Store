@@ -8,7 +8,7 @@ import { QuickAddButton } from "./QuickAddButton";
 
 function badgeFor(product: Product): string | null {
   if (product.stock <= 0) return "Sold out";
-  if (product.discountPrice) {
+  if (product.discountPrice !== undefined) {
     return `${Math.round((1 - product.discountPrice / product.price) * 100)}% off`;
   }
   if (product.newArrival) return "New";
@@ -27,7 +27,7 @@ export function ProductCard({ product, priority = false }: { product: Product; p
           <div className="ambient-image-frame product-image-light relative aspect-[4/5] overflow-hidden bg-sand/50">
             <SmartImage
               src={product.images[0]}
-              alt={`${product.name}, ${product.leatherType} ${getCategoryName(product.category).toLowerCase()}`}
+              alt={`${product.name}, ${product.leatherType} ${(product.categoryName ?? getCategoryName(product.category)).toLowerCase()}`}
               label={product.name}
               sizes={sizes}
               priority={priority}
@@ -57,12 +57,12 @@ export function ProductCard({ product, priority = false }: { product: Product; p
       <WishlistButton productId={product.id} productName={product.name} className="absolute right-3 top-3" />
 
       <div className="mt-4">
-        <p className="text-sm text-leather">{getCategoryName(product.category)}</p>
+        <p className="text-sm text-leather">{product.categoryName ?? getCategoryName(product.category)}</p>
         <h3 className="mt-1 text-lg leading-snug">
           <Link href={href} className="hover:text-leather">{product.name}</Link>
         </h3>
         <p className="mt-1.5 flex items-baseline gap-2 text-sm">
-          {product.discountPrice ? (
+          {product.discountPrice !== undefined ? (
             <>
               <span className="font-medium text-espresso">{formatPrice(product.discountPrice)}</span>
               <s className="text-ink/50">{formatPrice(product.price)}</s>

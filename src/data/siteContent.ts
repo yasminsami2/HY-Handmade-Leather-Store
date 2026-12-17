@@ -45,6 +45,7 @@ export const defaultSiteContent = {
     instagram: "https://www.instagram.com/hy_hand_made_products?utm_source=qr&cplk=dHI1OWI4Zmpubmd0",
     instagramHandle: "@hy_hand_made_products",
     facebook: "https://www.facebook.com/share/19ncDKidMe/",
+    tiktok: "https://www.tiktok.com/@hy_handmade_leather?_r=1&_t=ZS-9CI2Uyx0HXY",
     flatShippingRate: 60,
     freeShippingThreshold: 2500,
   },

@@ -40,7 +40,7 @@ export function CartPageContent({
                 <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:justify-between sm:gap-6">
                   <div><Link href={`/products/${product.slug}`} className="font-display text-xl hover:text-leather">{product.name}</Link>
                     <p className="mt-1 text-sm text-ink/60">{item.color}{item.size && item.size !== "One size" ? ` · ${item.size}` : ""}</p>
-                    <p className="mt-2 text-sm text-espresso">{formatPrice(unitPrice)} each</p>
+                    <p className="mt-2 flex items-baseline gap-2 text-sm text-espresso">{formatPrice(unitPrice)} each{product.discountPrice !== undefined ? <s className="text-xs text-ink/50">{formatPrice(product.price)} each</s> : null}</p>
                   </div>
                   <div className="mt-4 flex items-center justify-between gap-4 sm:mt-0 sm:flex-col sm:items-end">
                     <div className="flex items-center border border-sand">
@@ -48,7 +48,7 @@ export function CartPageContent({
                       <span className="w-8 text-center" aria-live="polite">{item.quantity}</span>
                       <button type="button" aria-label={`Increase ${product.name} quantity`} disabled={items.filter((cartItem) => cartItem.productId === item.productId).reduce((sum, cartItem) => sum + cartItem.quantity, 0) >= product.stock} onClick={() => updateQuantity(item.productId, item.color, item.size, item.quantity + 1)} className="h-9 w-9"><Plus className="mx-auto h-4 w-4" /></button>
                     </div>
-                    <div className="flex items-center gap-3"><span className="font-medium">{formatPrice(unitPrice * item.quantity)}</span>
+                    <div className="flex items-center gap-3">{product.discountPrice !== undefined ? <s className="text-sm text-ink/50">{formatPrice(product.price * item.quantity)}</s> : null}<span className="font-medium">{formatPrice(unitPrice * item.quantity)}</span>
                       <button type="button" aria-label={`Remove ${product.name} from cart`} onClick={() => removeItem(item.productId, item.color, item.size)} className="p-2 text-ink/60 hover:text-leather"><Trash2 className="h-4 w-4" /></button>
                     </div>
                   </div>

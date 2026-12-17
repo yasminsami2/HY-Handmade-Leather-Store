@@ -36,7 +36,7 @@ async function seed() {
     video_urls: [],
     created_at: product.createdAt,
   }));
-  const categoryRows = categories.map((item) => ({ ...item, published: true }));
+  const categoryRows = categories.map((item, display_order) => ({ ...item, display_order, published: true }));
   const collectionRows = collections.map(({ categories: categorySlugs, ...item }) => ({
     ...item,
     category_slugs: categorySlugs,

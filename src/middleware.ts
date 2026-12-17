@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { getAdminEmail, getSupabaseConfig } from "@/lib/supabase/config";
+import { getSupabaseConfig } from "@/lib/supabase/config";
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -12,8 +12,7 @@ export async function middleware(request: NextRequest) {
   if (pathname === "/admin/login" || pathname === "/admin/auth/callback") return forwardRequest();
 
   const config = getSupabaseConfig();
-  const adminEmail = getAdminEmail();
-  if (!config || !adminEmail) {
+  if (!config) {
     const url = request.nextUrl.clone();
     url.pathname = "/admin/login";
     url.searchParams.set("setup", "required");
@@ -33,7 +32,10 @@ export async function middleware(request: NextRequest) {
   });
 
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user || user.email?.trim().toLowerCase() !== adminEmail) {
+  const { data: membership, error: membershipError } = user
+    ? await supabase.from("cms_admin_roles").select("role").eq("user_id", user.id).maybeSingle()
+    : { data: null, error: null };
+  if (!user || membershipError || membership?.role !== "admin") {
     const url = request.nextUrl.clone();
     url.pathname = "/admin/login";
     url.search = "";

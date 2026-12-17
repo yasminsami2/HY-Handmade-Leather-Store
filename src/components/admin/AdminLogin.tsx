@@ -40,17 +40,17 @@ export function AdminLogin() {
     <main id="main" className="container-page flex min-h-[70vh] items-center justify-center py-12">
       <section className="w-full max-w-md border border-sand bg-paper p-6 sm:p-9">
         <Link href="/" aria-label="Return to storefront"><Logo /></Link>
-        <p className="mt-8 text-sm text-leather">Owner access</p>
-        <h1 className="mt-2 font-display text-3xl text-espresso">Sign in to your dashboard</h1>
+        <p className="mt-8 text-sm text-leather">Administrator access</p>
+        <h1 className="mt-2 font-display text-3xl text-espresso">Sign in to the admin dashboard</h1>
         {!configured ? (
           <div className="mt-6 border border-sand bg-cream p-4 text-sm leading-relaxed text-espresso">
-            <strong>Backend setup required.</strong> Add the Supabase project URL and publishable key, set
-            {" "}CMS_ADMIN_EMAIL, run the migration in <code>supabase/migrations</code>, and allow this callback URL in Supabase Auth.
+            <strong>Backend setup required.</strong> Add the Supabase project URL and publishable key, run the migrations in
+            {" "}<code>supabase/migrations</code>, and allow this callback URL in Supabase Auth. An administrator role must be assigned to your account separately.
           </div>
         ) : null}
         <form className="mt-7 space-y-4" onSubmit={sendSignInLink}>
           <label className="block">
-            <span className="field-label">Owner email</span>
+            <span className="field-label">Account email</span>
             <input
               className="field"
               type="email"

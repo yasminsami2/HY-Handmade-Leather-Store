@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { productService } from "@/services/productService";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(request: Request) {
   const search = new URL(request.url).searchParams.get("ids") ?? "";
   const ids = [...new Set(search.split(",").filter(Boolean))];

@@ -5,9 +5,13 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        espresso: "#3B2419",
-        leather: "#8B5E3C",
-        sand: "#E8D8C3",
+        brown: "#4A2818",
+        espresso: "#4A2818",
+        olive: "#606039",
+        leather: "#606039",
+        beige: "#D5A36A",
+        "pale-gold": "#D5A36A",
+        sand: "#D5A36A",
         cream: "#F8F4ED",
         ink: "#171717",
         paper: "#FFFFFF",
@@ -23,7 +27,7 @@ const config: Config = {
       },
       spacing: { section: "clamp(4rem, 9vw, 8rem)" },
       borderRadius: { card: "2px", control: "999px" },
-      boxShadow: { lift: "0 18px 40px -22px rgba(59, 36, 25, 0.45)" },
+      boxShadow: { lift: "0 18px 40px -22px rgba(74, 40, 24, 0.45)" },
       transitionTimingFunction: { leather: "cubic-bezier(0.22, 0.61, 0.36, 1)" },
     },
   },

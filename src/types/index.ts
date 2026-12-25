@@ -16,6 +16,7 @@ export interface Category {
   name: string;
   description: string;
   image: string;
+  displayOrder?: number;
   published?: boolean;
 }
 
@@ -29,6 +30,7 @@ export interface Product {
   name: string;
   slug: string;
   category: CategorySlug;
+  categoryName?: string;
   description: string;
   leatherType: string;
   price: number;
@@ -45,6 +47,21 @@ export interface Product {
   createdAt: string;
   published?: boolean;
   videoUrls?: string[];
+  deletedAt?: string | null;
+  offerRefreshAt?: string;
+}
+
+export type OfferDiscountType = "percentage" | "fixed";
+
+export interface Offer {
+  id: string;
+  name: string;
+  discountType: OfferDiscountType;
+  discountValue: number;
+  startsAt: string;
+  endsAt: string;
+  enabled: boolean;
+  productIds: string[];
 }
 
 export interface CartItem {

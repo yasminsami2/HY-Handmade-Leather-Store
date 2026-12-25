@@ -7,6 +7,7 @@ import { InputField, TextAreaField } from "@/components/shared/FormField";
 import { useCart } from "@/context/CartContext";
 import { formatPrice } from "@/utils/format";
 import { buildWhatsAppLink } from "@/utils/whatsapp";
+import { findCartProduct, isCartVariantAvailable } from "@/utils/cart";
 import { useStoreProducts } from "@/hooks/useStoreProducts";
 
 export function CheckoutForm({
@@ -20,9 +21,10 @@ export function CheckoutForm({
   const [message, setMessage] = useState("");
   const { products, loading: productsLoading, error: productsError } = useStoreProducts(items.map((item) => item.productId));
   const lines = useMemo(() => items.flatMap((item) => {
-    const product = products.find((candidate) => candidate.id === item.productId);
-    return product ? [{ item, product }] : [];
-  }), [items]);
+    const product = findCartProduct(products, item.productId);
+    return isCartVariantAvailable(item, product) && product ? [{ item, product }] : [];
+  }), [items, products]);
+  const unavailableCount = items.length - lines.length;
   const subtotal = lines.reduce((sum, { item, product }) => sum + (product.discountPrice ?? product.price) * item.quantity, 0);
   const shipping = subtotal === 0 || subtotal >= shippingSettings.freeShippingThreshold ? 0 : shippingSettings.flatShippingRate;
 
@@ -54,12 +56,13 @@ export function CheckoutForm({
   return <main id="main"><Container className="py-12 sm:py-16">
     <p className="text-sm text-leather">Cash on delivery</p><h1 className="mt-2 text-display-lg">Checkout</h1>
     {productsError ? <p className="mt-8 text-sm text-red-800" role="alert">{productsError}</p> : !hydrated || productsLoading ? <p className="mt-8 text-ink/70">Loading your cart…</p> : !lines.length ? (
-      <div className="mt-10 border-y border-sand py-14 text-center"><h2 className="font-display text-2xl">Your cart is empty.</h2><Link href="/shop" className="btn btn-primary mt-6">Explore the collection</Link></div>
+      <div className="mt-10 border-y border-sand py-14 text-center"><h2 className="font-display text-2xl">{items.length ? "No available items to check out." : "Your cart is empty."}</h2><Link href="/shop" className="btn btn-primary mt-6">Explore the collection</Link></div>
     ) : (
       <div className="mt-10 grid gap-12 lg:grid-cols-[1fr_360px]">
         <section>
           <h2 className="font-display text-2xl">Delivery details</h2>
           <p className="mt-2 text-sm text-ink/65">Your request will be sent to HY through WhatsApp for confirmation. No payment is taken on this website.</p>
+          {unavailableCount ? <p className="mt-4 border border-sand bg-cream p-3 text-sm text-ink/70" role="status">{unavailableCount} unavailable cart {unavailableCount === 1 ? "item is" : "items are"} excluded from this order request.</p> : null}
           {message ? (
             <div className="mt-6 border border-sand bg-paper p-6" role="status">
               <h3 className="font-display text-xl">Your order request is ready</h3>
@@ -88,7 +91,7 @@ export function CheckoutForm({
           <h2 className="font-display text-2xl">Order summary</h2>
           <ul className="mt-5 space-y-3 border-b border-sand pb-5 text-sm">
             {lines.map(({ item, product }) => <li key={`${item.productId}-${item.color}-${item.size}`} className="flex justify-between gap-4">
-              <span>{product.name} · {item.color} × {item.quantity}</span><span className="shrink-0">{formatPrice((product.discountPrice ?? product.price) * item.quantity)}</span>
+              <span>{product.name} · {item.color} × {item.quantity}</span><span className="flex shrink-0 items-center gap-2">{product.discountPrice !== undefined ? <s className="text-ink/50">{formatPrice(product.price * item.quantity)}</s> : null}{formatPrice((product.discountPrice ?? product.price) * item.quantity)}</span>
             </li>)}
           </ul>
           <div className="mt-5 space-y-3 text-sm">

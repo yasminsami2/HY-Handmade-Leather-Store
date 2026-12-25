@@ -9,6 +9,7 @@ export async function GET() {
   const { data, error } = await auth.client
     .from("products")
     .select("*")
+    .is("deleted_at", null)
     .order("created_at", { ascending: false });
   if (error) return NextResponse.json({ error: `Could not load products: ${error.message}` }, { status: 500 });
   return NextResponse.json((data ?? []).map((row) => productFromRow(row)));

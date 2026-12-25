@@ -42,6 +42,7 @@ export const categoryInputSchema = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(2000),
   image: storedUrl,
+  displayOrder: z.number().int().min(0).default(0),
   published: z.boolean(),
 });
 
@@ -52,6 +53,23 @@ export const collectionInputSchema = z.object({
   categories: z.array(slug).max(100),
   image: storedUrl,
   published: z.boolean(),
+});
+
+export const offerInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  discountType: z.enum(["percentage", "fixed"]),
+  discountValue: z.number().finite().positive().max(1000000),
+  startsAt: z.string().datetime(),
+  endsAt: z.string().datetime(),
+  enabled: z.boolean(),
+  productIds: z.array(z.string().min(1).max(100)).min(1).max(200)
+    .refine((ids) => new Set(ids).size === ids.length, "Select each product only once."),
+}).refine((offer) => new Date(offer.endsAt) > new Date(offer.startsAt), {
+  message: "The end time must be after the start time.",
+  path: ["endsAt"],
+}).refine((offer) => offer.discountType !== "percentage" || offer.discountValue <= 100, {
+  message: "Percentage discounts cannot exceed 100%.",
+  path: ["discountValue"],
 });
 
 const shortText = z.string().trim().min(1).max(5000);
@@ -94,6 +112,7 @@ export const contentSchemas = {
     instagram: secureUrl,
     instagramHandle: z.string().trim().min(1).max(100),
     facebook: secureUrl,
+    tiktok: secureUrl,
     flatShippingRate: z.number().finite().min(0).max(100000),
     freeShippingThreshold: z.number().finite().min(0).max(1000000),
   }).strict(),
@@ -155,5 +174,6 @@ export function productFromRow(row: Record<string, unknown>) {
     specifications: row.specifications,
     videoUrls: row.video_urls,
     createdAt: row.created_at,
+    deletedAt: row.deleted_at ?? null,
   };
 }

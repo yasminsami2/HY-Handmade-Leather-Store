@@ -18,9 +18,9 @@ export const metadata: Metadata = {
   title: { default: `${siteConfig.name} | ${siteConfig.tagline}`, template: `%s | ${siteConfig.name}` },
   description: siteConfig.description,
   icons: {
-    icon: "/logo/hy-mark.svg",
-    shortcut: "/logo/hy-mark.svg",
-    apple: "/logo/hy-mark.svg",
+    icon: "/logo/hy-handmade-favicon.png",
+    shortcut: "/logo/hy-handmade-favicon.png",
+    apple: "/logo/hy-handmade-favicon.png",
   },
   openGraph: {
     type: "website",
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   },
 };
 
-export const viewport: Viewport = { themeColor: "#3B2419", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#4A2818", width: "device-width", initialScale: 1 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const adminLayout = (await headers()).get("x-cms-admin-layout") === "true";

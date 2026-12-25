@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Button } from "@/components/shared/Button";
 import { Container } from "@/components/shared/Container";
 import { SmartImage } from "@/components/shared/SmartImage";
+import { OfferRefresh } from "@/components/products/OfferRefresh";
 import { formatPrice } from "@/utils/format";
 import type { Product } from "@/types";
 import type { defaultSiteContent } from "@/data/siteContent";
@@ -15,6 +16,7 @@ export function Hero({
 }) {
   return (
     <section className="hero-ambient border-b border-sand">
+      <OfferRefresh products={[product]} />
       <Container className="grid items-center gap-12 py-12 sm:py-16 lg:grid-cols-12 lg:gap-10 lg:py-20">
         <div className="hero-rise lg:col-span-6 xl:col-span-5">
           <h1 className="text-display-xl">{content.heroTitle}</h1>
@@ -64,7 +66,7 @@ export function Hero({
             <span className="block text-sm text-leather">Featured</span>
             <span className="mt-0.5 block font-display text-xl text-espresso">{product.name}</span>
             <span className="mt-0.5 block text-sm text-ink/70">
-              {product.leatherType}, {formatPrice(product.discountPrice ?? product.price)}
+              {product.leatherType}, {product.discountPrice !== undefined ? <><s className="mr-2 text-ink/50">{formatPrice(product.price)}</s>{formatPrice(product.discountPrice)}</> : formatPrice(product.price)}
             </span>
           </Link>
         </div>

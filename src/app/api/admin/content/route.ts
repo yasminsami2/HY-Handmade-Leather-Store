@@ -13,7 +13,18 @@ export async function GET() {
   return NextResponse.json(
     Object.entries(defaultSiteContent).map(([key, fallback]) => {
       const row = saved.get(key);
-      return { key, content: row?.content ?? fallback, published: row?.published ?? true, updated_at: row?.updated_at ?? null };
+      const content = { ...fallback, ...(row?.content ?? {}) };
+      const resolvedContent = key === "settings" ? {
+        ...content,
+        email: defaultSiteContent.settings.email,
+        phone: defaultSiteContent.settings.phone,
+        whatsappNumber: defaultSiteContent.settings.whatsappNumber,
+        instagram: defaultSiteContent.settings.instagram,
+        instagramHandle: defaultSiteContent.settings.instagramHandle,
+        facebook: defaultSiteContent.settings.facebook,
+        tiktok: defaultSiteContent.settings.tiktok,
+      } : content;
+      return { key, content: resolvedContent, published: row?.published ?? true, updated_at: row?.updated_at ?? null };
     }),
   );
 }

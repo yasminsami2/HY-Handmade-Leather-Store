@@ -13,6 +13,8 @@ import { productService } from "@/services/productService";
 import { getSiteContent } from "@/services/siteContentService";
 import type { CategorySlug } from "@/types";
 
+export const dynamic = "force-dynamic";
+
 const primaryCategorySlugs: CategorySlug[] = [
   "womens-bags",
   "tote-bags",
@@ -44,10 +46,8 @@ export default async function HomePage() {
   ]);
 
   const heroProduct = featured[0];
-  const primary = primaryCategorySlugs.flatMap((slug) =>
-    categories.filter((c) => c.slug === slug),
-  );
-  const more = categories.filter((c) => !primaryCategorySlugs.includes(c.slug));
+  const primary = categories.filter((category) => primaryCategorySlugs.includes(category.slug));
+  const more = categories.filter((category) => !primaryCategorySlugs.includes(category.slug));
   const featuredCollections = ["women", "men", "wallets"].flatMap((slug) =>
     collections.filter((c) => c.slug === slug),
   );

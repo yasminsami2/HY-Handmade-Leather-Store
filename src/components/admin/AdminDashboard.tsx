@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Check, LogOut, Plus, Search, Trash2, Upload, X } from "lucide-react";
+import { Check, Eye, EyeOff, LogOut, Plus, Search, Trash2, Upload, X } from "lucide-react";
+import { categories as storefrontCategories } from "@/data/categories";
 import { defaultSiteContent, type SiteContentKey } from "@/data/siteContent";
-import type { Category, Collection, Product, ProductColor } from "@/types";
+import type { Category, Collection, Offer, Product, ProductColor } from "@/types";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
 
-type Tab = "overview" | "products" | "media" | "taxonomy" | "content";
+type Tab = "overview" | "products" | "media" | "taxonomy" | "content" | "offers";
 type MediaItem = {
   id: string;
   public_url: string;
@@ -18,21 +19,23 @@ type MediaItem = {
 };
 type CmsContent = { key: SiteContentKey; content: Record<string, unknown>; published: boolean };
 type ProductDraft = Omit<Product, "createdAt"> & { createdAt?: string };
+type OfferDraft = Omit<Offer, "id"> & { id?: string };
 type TaxonomyDraft = {
   slug: string;
   name: string;
   description: string;
   image: string;
   published: boolean;
+  displayOrder?: number;
+  editingExisting?: boolean;
   categories?: string[];
 };
 
 const tabs: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "products", label: "Products" },
-  { id: "media", label: "Media library" },
-  { id: "taxonomy", label: "Categories & collections" },
-  { id: "content", label: "Website content" },
+  { id: "taxonomy", label: "Categories" },
+  { id: "offers", label: "Offers" },
 ];
 
 const blankProduct = (category = "accessories"): ProductDraft => ({
@@ -58,6 +61,24 @@ const blankProduct = (category = "accessories"): ProductDraft => ({
 });
 
 const asLines = (value: unknown) => Array.isArray(value) ? value.join("\n") : "";
+
+function localDateTime(value: string) {
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function blankOffer(): OfferDraft {
+  const now = new Date();
+  return {
+    name: "",
+    discountType: "percentage",
+    discountValue: 10,
+    startsAt: localDateTime(now.toISOString()),
+    endsAt: localDateTime(new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()),
+    enabled: true,
+    productIds: [],
+  };
+}
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -121,33 +142,47 @@ export function AdminDashboard() {
   const [collections, setCollections] = useState<Collection[]>([]);
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [content, setContent] = useState<CmsContent[]>([]);
+  const [offers, setOffers] = useState<Offer[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [productFilter, setProductFilter] = useState<"all" | "published" | "draft">("all");
+  const [productFilter, setProductFilter] = useState<"all" | "published" | "hidden">("all");
   const [editingProduct, setEditingProduct] = useState<ProductDraft | null>(null);
   const [taxonomyKind, setTaxonomyKind] = useState<"categories" | "collections">("categories");
   const [editingTaxonomy, setEditingTaxonomy] = useState<TaxonomyDraft | null>(null);
+  const [editingOffer, setEditingOffer] = useState<OfferDraft | null>(null);
   const [editingContentKey, setEditingContentKey] = useState<SiteContentKey>("home");
   const [contentPublished, setContentPublished] = useState(true);
+  const productCategoryOptions = categories.length ? categories : storefrontCategories;
+
+  function categoryOptionsForProduct(categorySlug: Product["category"]) {
+    const options = [...productCategoryOptions];
+    if (!options.some((category) => category.slug === categorySlug)) {
+      const knownCategory = storefrontCategories.find((category) => category.slug === categorySlug);
+      if (knownCategory) options.push(knownCategory);
+    }
+    return options;
+  }
 
   async function loadDashboard() {
     setLoading(true);
     setError("");
     try {
-      const [nextProducts, nextCategories, nextCollections, nextMedia, nextContent] = await Promise.all([
+      const [nextProducts, nextCategories, nextCollections, nextMedia, nextContent, nextOffers] = await Promise.all([
         api<Product[]>("/api/admin/products"),
         api<Category[]>("/api/admin/taxonomy/categories"),
         api<Collection[]>("/api/admin/taxonomy/collections"),
         api<MediaItem[]>("/api/admin/media"),
         api<CmsContent[]>("/api/admin/content"),
+        api<Offer[]>("/api/admin/offers"),
       ]);
       setProducts(nextProducts);
       setCategories(nextCategories);
       setCollections(nextCollections);
       setMedia(nextMedia);
       setContent(nextContent);
+      setOffers(nextOffers);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load dashboard data.");
     } finally {
@@ -160,7 +195,7 @@ export function AdminDashboard() {
   }, []);
 
   const publishedCount = products.filter((product) => product.published).length;
-  const draftCount = products.length - publishedCount;
+  const hiddenCount = products.length - publishedCount;
   const visibleProducts = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     return products.filter((product) => {
@@ -194,13 +229,27 @@ export function AdminDashboard() {
   }
 
   async function deleteProduct(product: Product) {
-    if (!window.confirm(`Delete “${product.name}”? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete ${product.name} from the storefront? Its record will be archived to preserve existing references.`)) return;
     try {
       await api(`/api/admin/products/${product.id}`, { method: "DELETE" });
       await loadDashboard();
       announce("Product deleted.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not delete product.");
+    }
+  }
+
+  async function setProductPublished(product: Product) {
+    try {
+      const draft = productDraftFromProduct(product);
+      await api(`/api/admin/products/${product.id}`, {
+        method: "PUT",
+        body: JSON.stringify(productPayload({ ...draft, published: !product.published })),
+      });
+      await loadDashboard();
+      announce(product.published ? "Product hidden from the storefront." : "Product published on the storefront.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update product visibility.");
     }
   }
 
@@ -277,15 +326,34 @@ export function AdminDashboard() {
     event.preventDefault();
     if (!editingTaxonomy) return;
     try {
+      const { editingExisting: _editingExisting, ...draft } = editingTaxonomy;
       const payload = taxonomyKind === "collections"
-        ? { ...editingTaxonomy, categories: editingTaxonomy.categories ?? [] }
-        : editingTaxonomy;
+        ? { ...draft, categories: editingTaxonomy.categories ?? [] }
+        : { ...draft, displayOrder: draft.displayOrder ?? categories.length };
       await api(`/api/admin/taxonomy/${taxonomyKind}`, { method: "POST", body: JSON.stringify(payload) });
       setEditingTaxonomy(null);
       await loadDashboard();
       announce(`${taxonomyKind === "categories" ? "Category" : "Collection"} saved.`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save item.");
+    }
+  }
+
+  async function moveCategory(category: Category, direction: -1 | 1) {
+    const ordered = [...categories].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
+    const index = ordered.findIndex((item) => item.slug === category.slug);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= ordered.length) return;
+    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+    try {
+      await Promise.all(ordered.map((item, displayOrder) => api("/api/admin/taxonomy/categories", {
+        method: "POST",
+        body: JSON.stringify({ ...item, displayOrder }),
+      })));
+      await loadDashboard();
+      announce("Category order saved.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not reorder categories.");
     }
   }
 
@@ -316,6 +384,39 @@ export function AdminDashboard() {
     }
   }
 
+  async function saveOffer(event: FormEvent<HTMLFormElement>, offer: OfferDraft) {
+    event.preventDefault();
+    try {
+      const payload = {
+        ...offer,
+        startsAt: new Date(offer.startsAt).toISOString(),
+        endsAt: new Date(offer.endsAt).toISOString(),
+      };
+      await api("/api/admin/offers", {
+        method: offer.id ? "PUT" : "POST",
+        body: JSON.stringify(payload),
+      });
+      setEditingOffer(null);
+      await loadDashboard();
+      announce("Offer saved successfully.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save offer.");
+    }
+  }
+
+  async function setOfferEnabled(offer: Offer, enabled: boolean) {
+    try {
+      await api(`/api/admin/offers/${offer.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled }),
+      });
+      await loadDashboard();
+      announce(enabled ? "Offer enabled." : "Offer disabled.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update offer.");
+    }
+  }
+
   async function signOut() {
     const { error: signOutError } = await getBrowserSupabaseClient().auth.signOut();
     if (signOutError) {
@@ -327,14 +428,17 @@ export function AdminDashboard() {
 
   const buttonClass = "border border-sand px-4 py-2 text-sm text-espresso transition-colors hover:bg-sand";
   const contentRow = content.find((item) => item.key === editingContentKey);
+  const taxonomyItems = taxonomyKind === "categories"
+    ? [...categories].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
+    : collections;
 
   return (
     <main id="main" className="min-h-[70vh] bg-cream">
       <div className="border-b border-sand bg-paper">
         <div className="container-page flex flex-wrap items-center justify-between gap-4 py-6">
           <div>
-            <p className="text-sm text-leather">HY Handmade Leather</p>
-            <h1 className="mt-1 font-display text-3xl text-espresso">Content dashboard</h1>
+            <p className="text-sm text-leather">HY Handmade Leather Products</p>
+            <h1 className="mt-1 font-display text-3xl text-espresso">Admin dashboard</h1>
           </div>
           <div className="flex items-center gap-3">
             <a href="/" className={buttonClass}>View store</a>
@@ -354,7 +458,7 @@ export function AdminDashboard() {
                 <button
                   type="button"
                   aria-current={tab === item.id ? "page" : undefined}
-                  onClick={() => { setTab(item.id); setEditingProduct(null); setEditingTaxonomy(null); }}
+                  onClick={() => { setTab(item.id); setEditingProduct(null); setEditingTaxonomy(null); setEditingOffer(null); }}
                   className={`border-b-2 px-4 py-3 text-sm transition-colors ${tab === item.id ? "border-leather text-leather" : "border-transparent text-ink/65 hover:text-espresso"}`}
                 >
                   {item.label}
@@ -371,18 +475,18 @@ export function AdminDashboard() {
             <div className="grid gap-4 sm:grid-cols-3">
               <StatCard label="Total products" value={products.length} />
               <StatCard label="Published" value={publishedCount} />
-              <StatCard label="Drafts" value={draftCount} />
+              <StatCard label="Hidden" value={hiddenCount} />
             </div>
             <div className="mt-8 grid gap-6 lg:grid-cols-2">
               <div className="card p-6">
                 <h2 className="font-display text-xl">Your catalog</h2>
-                <p className="mt-2 text-sm text-ink/70">Products, collection categories, visibility, stock and pricing in one place.</p>
-                <button type="button" className="btn btn-primary mt-5" onClick={() => { setTab("products"); setEditingProduct(blankProduct(categories[0]?.slug)); }}>Add a product</button>
+                <p className="mt-2 text-sm text-ink/70">Search the catalog, update product details and photos, and manage storefront visibility.</p>
+                <button type="button" className="btn btn-primary mt-5" onClick={() => { setTab("products"); setEditingProduct(blankProduct(productCategoryOptions[0]?.slug)); }}>Add a product</button>
               </div>
               <div className="card p-6">
-                <h2 className="font-display text-xl">Website content</h2>
-                <p className="mt-2 text-sm text-ink/70">Update the homepage, story, announcement and store contact details.</p>
-                <button type="button" className="btn btn-secondary mt-5" onClick={() => setTab("content")}>Edit website content</button>
+                <h2 className="font-display text-xl">Media library</h2>
+                <p className="mt-2 text-sm text-ink/70">Upload and manage product photos stored in Supabase.</p>
+                <button type="button" className="btn btn-secondary mt-5" onClick={() => setTab("media")}>Open media library</button>
               </div>
             </div>
           </section>
@@ -398,16 +502,19 @@ export function AdminDashboard() {
                   <input value={search} onChange={(event) => setSearch(event.target.value)} className="field !w-64 !pl-9" placeholder="Search products" />
                 </label>
                 <select className="field !w-auto" value={productFilter} onChange={(event) => setProductFilter(event.target.value as typeof productFilter)} aria-label="Filter by visibility">
-                  <option value="all">All products</option><option value="published">Published</option><option value="draft">Drafts</option>
+                  <option value="all">All products</option><option value="published">Published</option><option value="hidden">Hidden</option>
                 </select>
               </div>
-              <button type="button" className="btn btn-primary" onClick={() => setEditingProduct(blankProduct(categories[0]?.slug))}><Plus className="h-4 w-4" />Add product</button>
+              <div className="flex gap-2">
+                <button type="button" className={buttonClass} onClick={() => setTab("media")}>Media library</button>
+                <button type="button" className="btn btn-primary" onClick={() => setEditingProduct(blankProduct(productCategoryOptions[0]?.slug))}><Plus className="h-4 w-4" />Add product</button>
+              </div>
             </div>
 
             {editingProduct ? (
               <ProductEditor
                 product={editingProduct}
-                categories={categories}
+                categories={categoryOptionsForProduct(editingProduct.category)}
                 media={media}
                 onChange={setEditingProduct}
                 onSave={saveProduct}
@@ -417,20 +524,19 @@ export function AdminDashboard() {
             ) : null}
 
             <div className="overflow-x-auto border border-sand bg-paper">
-              <table className="w-full min-w-[720px] text-left text-sm">
-                <thead className="border-b border-sand bg-cream text-ink/65"><tr><th className="p-4">Product</th><th className="p-4">Category</th><th className="p-4">Price</th><th className="p-4">Stock</th><th className="p-4">Status</th><th className="p-4">Actions</th></tr></thead>
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead className="border-b border-sand bg-cream text-ink/65"><tr><th className="p-4">Product</th><th className="p-4">Category</th><th className="p-4">Price</th><th className="p-4">Status</th><th className="p-4">Actions</th></tr></thead>
                 <tbody>
                   {visibleProducts.map((product) => (
                     <tr key={product.id} className="border-b border-sand/70 last:border-0">
-                      <td className="p-4"><span className="block font-medium text-espresso">{product.name}</span><span className="text-xs text-ink/55">{product.sku}</span></td>
-                      <td className="p-4">{categories.find((category) => category.slug === product.category)?.name ?? product.category}</td>
+                      <td className="p-4"><div className="flex items-center gap-3">{product.images[0] ? <img src={product.images[0]} alt="" className="h-14 w-12 rounded object-cover" /> : <div className="flex h-14 w-12 items-center justify-center rounded bg-sand text-espresso" aria-label="No product photo">—</div>}<div><span className="block font-medium text-espresso">{product.name}</span><span className="text-xs text-ink/55">{product.sku}</span></div></div></td>
+                      <td className="p-4">{productCategoryOptions.find((category) => category.slug === product.category)?.name ?? product.category}</td>
                       <td className="p-4">EGP {product.price.toLocaleString()}</td>
-                      <td className="p-4">{product.stock}</td>
-                      <td className="p-4"><span className={product.published ? "text-leather" : "text-ink/55"}>{product.published ? "Published" : "Draft"}</span></td>
-                      <td className="p-4"><div className="flex gap-2"><button type="button" className={buttonClass} onClick={() => setEditingProduct(productDraftFromProduct(product))}>Edit</button><button type="button" aria-label={`Delete ${product.name}`} className={`${buttonClass} text-red-800`} onClick={() => void deleteProduct(product)}><Trash2 className="h-4 w-4" /></button></div></td>
+                      <td className="p-4"><span className={product.published ? "text-leather" : "text-ink/55"}>{product.published ? "Published" : "Hidden"}</span></td>
+                      <td className="p-4"><div className="flex gap-2"><button type="button" className={buttonClass} onClick={() => setEditingProduct(productDraftFromProduct(product))}>Edit</button><button type="button" className={buttonClass} onClick={() => void setProductPublished(product)} aria-label={product.published ? `Hide ${product.name}` : `Publish ${product.name}`} title={product.published ? "Hide product" : "Publish product"}>{product.published ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button><button type="button" aria-label={`Delete ${product.name}`} className={`${buttonClass} text-red-800`} onClick={() => void deleteProduct(product)}><Trash2 className="h-4 w-4" /></button></div></td>
                     </tr>
                   ))}
-                  {!visibleProducts.length ? <tr><td colSpan={6} className="p-8 text-center text-ink/60">No products match these filters.</td></tr> : null}
+                  {!visibleProducts.length ? <tr><td colSpan={5} className="p-8 text-center text-ink/60">No products match these filters.</td></tr> : null}
                 </tbody>
               </table>
             </div>
@@ -445,14 +551,14 @@ export function AdminDashboard() {
           <section>
             <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="font-display text-2xl">Categories & collections</h2>
+                <h2 className="font-display text-2xl">Categories</h2>
                 <p className="mt-1 text-sm text-ink/65">Update product grouping, images and storefront visibility.</p>
               </div>
               <div className="flex gap-3">
                 <select aria-label="Taxonomy type" value={taxonomyKind} onChange={(event) => { setTaxonomyKind(event.target.value as typeof taxonomyKind); setEditingTaxonomy(null); }} className="field !w-auto">
                   <option value="categories">Categories</option><option value="collections">Collections</option>
                 </select>
-                <button type="button" className="btn btn-primary" onClick={() => setEditingTaxonomy({ slug: "", name: "", description: "", image: "", published: true, ...(taxonomyKind === "collections" ? { categories: [] } : {}) })}><Plus className="h-4 w-4" />Add</button>
+                <button type="button" className="btn btn-primary" onClick={() => setEditingTaxonomy({ slug: "", name: "", description: "", image: "", published: true, displayOrder: categories.length, ...(taxonomyKind === "collections" ? { categories: [] } : {}) })}><Plus className="h-4 w-4" />Add</button>
               </div>
             </div>
             {editingTaxonomy ? (
@@ -466,7 +572,7 @@ export function AdminDashboard() {
               />
             ) : null}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {(taxonomyKind === "categories" ? categories : collections).map((item) => (
+              {taxonomyItems.map((item, itemIndex) => (
                 <article key={item.slug} className="card p-5">
                   <div className="flex items-start justify-between gap-4">
                     <div><h3 className="font-display text-xl">{item.name}</h3><p className="mt-1 text-xs text-ink/55">/{item.slug}</p></div>
@@ -475,13 +581,14 @@ export function AdminDashboard() {
                   <p className="mt-3 line-clamp-2 text-sm text-ink/70">{item.description}</p>
                   <div className="mt-4 flex gap-2">
                     <button type="button" className={buttonClass} onClick={() => setEditingTaxonomy({
-                      slug: item.slug, name: item.name, description: item.description, image: item.image,
+                      slug: item.slug, name: item.name, description: item.description, image: item.image, displayOrder: taxonomyKind === "categories" ? (item as Category).displayOrder : undefined, editingExisting: true,
                       published: item.published !== false,
                       ...(taxonomyKind === "collections" ? { categories: (item as Collection).categories } : {}),
                     })}>Edit</button>
                     <button type="button" className={`${buttonClass} text-red-800`} onClick={() => void deleteTaxonomy({
-                      slug: item.slug, name: item.name, description: item.description, image: item.image, published: true,
+                      slug: item.slug, name: item.name, description: item.description, image: item.image, published: true, displayOrder: taxonomyKind === "categories" ? (item as Category).displayOrder : undefined,
                     })}>Delete</button>
+                    {taxonomyKind === "categories" ? <><button type="button" className={buttonClass} disabled={itemIndex === 0} aria-label={`Move ${item.name} up`} onClick={() => void moveCategory(item as Category, -1)}>Move up</button><button type="button" className={buttonClass} disabled={itemIndex === taxonomyItems.length - 1} aria-label={`Move ${item.name} down`} onClick={() => void moveCategory(item as Category, 1)}>Move down</button></> : null}
                   </div>
                 </article>
               ))}
@@ -503,6 +610,34 @@ export function AdminDashboard() {
             onChange={(next) => setContent((current) => current.map((item) => item.key === next.key ? next : item))}
             onSave={saveContent}
           />
+        ) : null}
+
+        {!loading && tab === "offers" ? (
+          <section aria-label="Offers">
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+              <div><h2 className="font-display text-2xl">Offers</h2><p className="mt-1 text-sm text-ink/65">Schedule percentage or fixed EGP discounts for selected products.</p></div>
+              <button type="button" className="btn btn-primary" onClick={() => setEditingOffer(blankOffer())}><Plus className="h-4 w-4" />Create offer</button>
+            </div>
+            {editingOffer ? <OfferEditor offer={editingOffer} products={products} onChange={setEditingOffer} onSave={saveOffer} onCancel={() => setEditingOffer(null)} /> : null}
+            <div className="overflow-x-auto border border-sand bg-paper">
+              <table className="w-full min-w-[780px] text-left text-sm">
+                <thead className="border-b border-sand bg-cream text-ink/65"><tr><th className="p-4">Offer</th><th className="p-4">Discount</th><th className="p-4">Products</th><th className="p-4">Schedule</th><th className="p-4">Status</th><th className="p-4">Actions</th></tr></thead>
+                <tbody>{offers.map((offer) => {
+                  const now = Date.now();
+                  const status = !offer.enabled ? "Disabled" : now < new Date(offer.startsAt).getTime() ? "Scheduled" : now >= new Date(offer.endsAt).getTime() ? "Expired" : "Active";
+                  const productNames = offer.productIds.map((id) => products.find((product) => product.id === id)?.name ?? "Deleted product");
+                  return <tr key={offer.id} className="border-b border-sand/70 last:border-0">
+                    <td className="p-4 font-medium text-espresso">{offer.name}</td>
+                    <td className="p-4">{offer.discountType === "percentage" ? `${offer.discountValue}%` : `EGP ${offer.discountValue.toLocaleString()}`}</td>
+                    <td className="max-w-56 p-4">{productNames.join(", ")}</td>
+                    <td className="p-4">{new Date(offer.startsAt).toLocaleString()}<br /><span className="text-xs text-ink/55">to {new Date(offer.endsAt).toLocaleString()}</span></td>
+                    <td className="p-4"><span className={status === "Active" ? "text-leather" : "text-ink/55"}>{status}</span></td>
+                    <td className="p-4"><div className="flex gap-2"><button type="button" className={buttonClass} onClick={() => setEditingOffer({ ...offer, startsAt: localDateTime(offer.startsAt), endsAt: localDateTime(offer.endsAt), productIds: [...offer.productIds] })}>Edit</button>{offer.enabled ? <button type="button" className={buttonClass} onClick={() => void setOfferEnabled(offer, false)}>Disable</button> : <button type="button" className={buttonClass} onClick={() => void setOfferEnabled(offer, true)}>Enable</button>}</div></td>
+                  </tr>;
+                })}{!offers.length ? <tr><td colSpan={6} className="p-8 text-center text-ink/60">No offers yet. Create an offer to schedule a discount.</td></tr> : null}</tbody>
+              </table>
+            </div>
+          </section>
         ) : null}
       </div>
     </main>
@@ -565,7 +700,7 @@ function ProductEditor({
       <div className="mb-5 flex items-center justify-between gap-4"><h2 className="font-display text-2xl">{product.id ? "Edit product" : "New product"}</h2><button type="button" onClick={onCancel} aria-label="Close product editor"><X className="h-5 w-5" /></button></div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Product name"><input className={field} required value={product.name} onChange={(e) => update("name", e.target.value)} /></Field>
-        <Field label="URL slug"><input className={field} required pattern="[a-z0-9-]+" value={product.slug} onChange={(e) => update("slug", e.target.value)} /></Field>
+        <Field label="URL slug"><input className={field} required pattern="[a-z0-9-]+" readOnly={Boolean(product.id)} value={product.slug} onChange={(e) => update("slug", e.target.value)} />{product.id ? <span className="mt-1 block text-xs text-ink/55">Existing product URLs are kept unchanged.</span> : null}</Field>
         <Field label="SKU"><input className={field} required value={product.sku} onChange={(e) => update("sku", e.target.value)} /></Field>
         <Field label="Category"><select className={field} value={product.category} onChange={(e) => update("category", e.target.value as Product["category"])}>{categories.map((category) => <option key={category.slug} value={category.slug}>{category.name}</option>)}</select></Field>
         <Field label="Price (EGP)"><input className={field} type="number" min="0" step="0.01" required value={product.price} onChange={(e) => update("price", Number(e.target.value))} /></Field>
@@ -575,10 +710,31 @@ function ProductEditor({
         <Field label="Description"><textarea className={`${field} min-h-24`} required value={product.description} onChange={(e) => update("description", e.target.value)} /></Field>
       </div>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <Field label="Images (one URL per line; first is the main image)"><textarea className={`${field} min-h-28`} value={imagesText} onChange={(e) => setImagesText(e.target.value)} /><div className="mt-2 flex flex-wrap gap-3">{media.filter((item) => item.media_type === "image").map((item) => <button key={item.id} type="button" title={`Add ${item.file_name}`} className="border border-sand p-1" onClick={() => setImagesText((value) => [...value.split("\n").filter(Boolean), item.public_url].join("\n"))}><img src={item.public_url} alt="" className="h-12 w-12 object-cover" /></button>)}</div></Field>
+        <div>
+          <span className="field-label">Product photos</span>
+          <p className="mb-2 text-xs text-ink/60">Choose a cover, replace or remove photos, and add alternate views. The cover appears first in the storefront gallery.</p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {imagesText.split("\n").map((url) => url.trim()).filter(Boolean).map((url, index, urls) => (
+              <article key={`${url}-${index}`} className="overflow-hidden border border-sand bg-cream">
+                <img src={url} alt={`${product.name} photo ${index + 1}`} className="aspect-[4/5] w-full object-cover" />
+                <div className="space-y-2 p-2">
+                  <p className="truncate text-xs" title={url}>{index === 0 ? "Cover photo" : `Photo ${index + 1}`}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {index > 0 ? <button type="button" className="text-xs underline" onClick={() => setImagesText([url, ...urls.filter((_, photoIndex) => photoIndex !== index)].join("\n"))}>Make cover</button> : null}
+                    <label className="cursor-pointer text-xs underline">Replace<input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={(event) => { const files = event.currentTarget.files; void onUpload(files, (items) => { const replacement = items.find((item) => item.media_type === "image")?.public_url; if (replacement) setImagesText((current) => current.split("\n").map((photo, photoIndex) => photoIndex === index ? replacement : photo).join("\n")); }); event.currentTarget.value = ""; }} /></label>
+                    <button type="button" className="text-xs text-red-800 underline" onClick={() => setImagesText(urls.filter((_, photoIndex) => photoIndex !== index).join("\n"))}>Remove</button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+          {!imagesText.trim() ? <p className="border border-dashed border-sand p-5 text-center text-sm text-ink/60">No product photos yet.</p> : null}
+          <Field label="Photo URLs (one per line; first is the cover)"><textarea className={`${field} mt-2 min-h-24`} value={imagesText} onChange={(e) => setImagesText(e.target.value)} /></Field>
+          <div className="mt-3 flex flex-wrap gap-2">{media.filter((item) => item.media_type === "image").map((item) => <button key={item.id} type="button" title={`Add ${item.file_name}`} className="border border-sand p-1" onClick={() => setImagesText((value) => [...value.split("\n").filter(Boolean), item.public_url].join("\n"))}><img src={item.public_url} alt={`Add ${item.file_name}`} className="h-12 w-12 object-cover" /></button>)}</div>
+        </div>
         <Field label="Product videos (one URL per line)"><textarea className={`${field} min-h-28`} value={videosText} onChange={(e) => setVideosText(e.target.value)} />{media.filter((item) => item.media_type === "video").map((item) => <button key={item.id} type="button" className="mr-2 mt-2 text-xs underline" onClick={() => setVideosText((value) => [...value.split("\n").filter(Boolean), item.public_url].join("\n"))}>{item.file_name}</button>)}</Field>
       </div>
-      <div className="mt-4"><label className="field-label">Upload and optimize images or add videos</label><input className="field" type="file" accept="image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm,video/quicktime" multiple onChange={(e) => { void onUpload(e.target.files, appendUploaded); e.currentTarget.value = ""; }} /></div>
+      <div className="mt-4"><label className="field-label">Upload and optimize product photos</label><input className="field" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple onChange={(e) => { void onUpload(e.target.files, appendUploaded); e.currentTarget.value = ""; }} /></div>
       <div className="mt-4 grid gap-4 sm:grid-cols-3">
         <Field label="Colors (one Name|#HEX per line)"><textarea className={`${field} min-h-24`} value={colorsText} onChange={(e) => setColorsText(e.target.value)} /></Field>
         <Field label="Sizes (one per line)"><textarea className={`${field} min-h-24`} value={sizesText} onChange={(e) => setSizesText(e.target.value)} /></Field>
@@ -591,6 +747,45 @@ function ProductEditor({
         <CheckField label="Published" checked={Boolean(product.published)} onChange={(v) => update("published", v)} />
       </div>
       <div className="mt-6 flex gap-3"><button className="btn btn-primary" type="submit"><Check className="h-4 w-4" />Save product</button><button className="btn btn-secondary" type="button" onClick={onCancel}>Cancel</button></div>
+    </form>
+  );
+}
+
+function OfferEditor({ offer, products, onChange, onSave, onCancel }: {
+  offer: OfferDraft;
+  products: Product[];
+  onChange: (offer: OfferDraft) => void;
+  onSave: (event: FormEvent<HTMLFormElement>, offer: OfferDraft) => void;
+  onCancel: () => void;
+}) {
+  const field = "field";
+  function toggleProduct(productId: string) {
+    const productIds = offer.productIds.includes(productId)
+      ? offer.productIds.filter((id) => id !== productId)
+      : [...offer.productIds, productId];
+    onChange({ ...offer, productIds });
+  }
+
+  return (
+    <form className="mb-6 border border-sand bg-paper p-5 sm:p-7" onSubmit={(event) => onSave(event, offer)}>
+      <div className="mb-5 flex items-center justify-between gap-4"><h3 className="font-display text-xl">{offer.id ? "Edit offer" : "New offer"}</h3><button type="button" onClick={onCancel} aria-label="Close offer editor"><X className="h-5 w-5" /></button></div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Offer name"><input className={field} required maxLength={120} value={offer.name} onChange={(event) => onChange({ ...offer, name: event.target.value })} /></Field>
+        <Field label="Discount type"><select className={field} value={offer.discountType} onChange={(event) => onChange({ ...offer, discountType: event.target.value as Offer["discountType"] })}><option value="percentage">Percentage</option><option value="fixed">Fixed amount (EGP)</option></select></Field>
+        <Field label={offer.discountType === "percentage" ? "Discount (%)" : "Discount (EGP)"}><input className={field} type="number" min="0.01" max={offer.discountType === "percentage" ? 100 : undefined} step="0.01" required value={offer.discountValue} onChange={(event) => onChange({ ...offer, discountValue: Number(event.target.value) })} /></Field>
+        <Field label="Start date and time"><input className={field} type="datetime-local" required value={offer.startsAt} onChange={(event) => onChange({ ...offer, startsAt: event.target.value })} /></Field>
+        <Field label="End date and time"><input className={field} type="datetime-local" required value={offer.endsAt} onChange={(event) => onChange({ ...offer, endsAt: event.target.value })} /></Field>
+        <div className="sm:col-span-2">
+          <span className="field-label">Selected products</span>
+          <div className="max-h-64 overflow-y-auto border border-sand bg-cream p-3">
+            {products.map((product) => <label key={product.id} className="flex items-center gap-3 border-b border-sand/70 py-2 last:border-0"><input type="checkbox" checked={offer.productIds.includes(product.id)} onChange={() => toggleProduct(product.id)} /><span className="flex-1">{product.name}</span><span className="text-xs text-ink/55">EGP {product.price.toLocaleString()}{product.published ? " · Published" : " · Hidden"}</span></label>)}
+            {!products.length ? <p className="py-3 text-sm text-ink/60">No products are available.</p> : null}
+          </div>
+          <p className="mt-1 text-xs text-ink/55">{offer.productIds.length} product{offer.productIds.length === 1 ? "" : "s"} selected. Offers for the same product cannot overlap.</p>
+        </div>
+      </div>
+      <div className="mt-4"><CheckField label="Offer enabled" checked={offer.enabled} onChange={(enabled) => onChange({ ...offer, enabled })} /></div>
+      <div className="mt-6 flex gap-3"><button className="btn btn-primary" type="submit" disabled={!offer.productIds.length}><Check className="h-4 w-4" />Save offer</button><button className="btn btn-secondary" type="button" onClick={onCancel}>Cancel</button></div>
     </form>
   );
 }
@@ -633,7 +828,7 @@ function TaxonomyEditor({
     <form onSubmit={onSave} className="mb-6 border border-sand bg-paper p-5">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Name"><input className="field" required value={item.name} onChange={(e) => onChange({ ...item, name: e.target.value })} /></Field>
-        <Field label="Slug"><input className="field" required pattern="[a-z0-9-]+" value={item.slug} onChange={(e) => onChange({ ...item, slug: e.target.value })} /></Field>
+        <Field label="Slug"><input className="field" required pattern="[a-z0-9-]+" readOnly={Boolean(item.editingExisting)} value={item.slug} onChange={(e) => onChange({ ...item, slug: e.target.value })} />{item.editingExisting ? <span className="mt-1 block text-xs text-ink/55">Existing storefront links stay unchanged.</span> : null}</Field>
         <Field label="Description"><textarea className="field min-h-24" value={item.description} onChange={(e) => onChange({ ...item, description: e.target.value })} /></Field>
         <Field label="Image URL"><input className="field" required value={item.image} onChange={(e) => onChange({ ...item, image: e.target.value })} /></Field>
         {kind === "collections" ? <Field label="Product categories in this collection"><select multiple className="field min-h-36" value={item.categories ?? []} onChange={(e) => onChange({ ...item, categories: Array.from(e.target.selectedOptions, (option) => option.value) })}>{categories.map((category) => <option key={category.slug} value={category.slug}>{category.name}</option>)}</select></Field> : null}
@@ -681,6 +876,7 @@ const contentFields: Record<SiteContentKey, { key: string; label: string; multil
     { key: "instagram", label: "Instagram URL" },
     { key: "instagramHandle", label: "Instagram handle" },
     { key: "facebook", label: "Facebook URL" },
+    { key: "tiktok", label: "TikTok URL" },
     { key: "flatShippingRate", label: "Flat shipping (EGP)", number: true },
     { key: "freeShippingThreshold", label: "Free shipping threshold (EGP)", number: true },
   ],

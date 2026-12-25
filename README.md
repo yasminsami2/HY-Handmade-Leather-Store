@@ -11,7 +11,7 @@ npm run typecheck
 npm run build
 ```
 
-Copy `.env.example` to `.env.local` and configure the Supabase public values and owner email. The service-role key is only needed temporarily to seed the initial data; never expose it in browser code or add it to Vercel.
+Copy `.env.example` to `.env.local` and configure the Supabase public values. Admin access is assigned to authenticated user IDs through Supabase roles. The service-role key is only needed temporarily to seed the initial data; never expose it in browser code or add it to Vercel.
 
 ## Storefront routes
 
@@ -26,14 +26,17 @@ Without Supabase public configuration, the storefront uses its existing local ca
 
 ## Supabase CMS setup
 
-1. Create/use the Supabase project and copy its project URL and publishable (or legacy anon) key into `.env.local` as `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Set `CMS_ADMIN_EMAIL` to the owner's email (`hyhandemade@gmail.com` for the current migration).
-2. In the Supabase SQL Editor, run `supabase/migrations/202611120001_cms.sql`. It creates the CMS schema, owner allowlist, row-level security policies, and public media bucket.
-3. In Supabase Authentication, invite/create the owner Auth user using the same email. Enable email sign-in, disable public sign-ups, set the production Site URL, and allow both `http://localhost:3000/admin/auth/callback` and `https://YOUR_PRODUCTION_HOST/admin/auth/callback` as redirect URLs.
-4. For the one-time initial import only, add `SUPABASE_SERVICE_ROLE_KEY` to your ignored local `.env.local`, then run `npm run cms:seed`. The import ignores existing rows, so running it again does not overwrite CMS edits. Remove the service-role key from the local file when finished. Do not configure this key in Vercel.
-5. Add only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `CMS_ADMIN_EMAIL` to the Vercel Production, Preview, and Development environments as appropriate. Redeploy after setting them.
-6. Visit `/admin/login`, request the sign-in link using the invited owner email, and complete login. The first successful callback links that Auth user to the allowlisted CMS owner record.
+1. Copy the Supabase project URL and publishable (or legacy anon) key into `.env.local` as `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+2. In the Supabase SQL Editor, run the migrations in filename order: `202611120001_cms.sql`, `202612170001_phase1_admin_roles_soft_delete.sql`, then `202612170002_phase2_categories_offers.sql`.
+3. Disable public sign-ups, enable email sign-in, set the Site URL, and allow both `http://localhost:3000/admin/auth/callback` and `https://YOUR_PRODUCTION_HOST/admin/auth/callback` as redirect URLs.
+4. Create or invite each administrator Auth user, then assign the admin role separately through a trusted Supabase SQL session:
+   `insert into public.cms_admin_roles (user_id, role) select id, 'admin' from auth.users where lower(email) = lower('admin@example.com') on conflict (user_id) do nothing;`
+   Replace the example email with the account to grant access to. Public accounts cannot grant themselves admin access.
+5. For the one-time initial import only, add `SUPABASE_SERVICE_ROLE_KEY` to your ignored local `.env.local`, then run `npm run cms:seed`. The import ignores existing rows, preserving existing edits and IDs. Remove the service-role key when finished; never configure it in Vercel.
+6. Add only `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to Vercel environments as appropriate. Redeploy after setting them.
+7. Visit `/admin/login`, request a sign-in link for an account with an assigned admin role, and complete login.
 
-Product image uploads are resized (maximum 1800px) and converted to WebP in the browser when supported, then stored in Supabase Storage. Videos are stored as uploaded; transcoding is not included. Media files are public so storefront product images and videos can load without exposing admin operations. Database writes, media uploads, and deletes require the authenticated allowlisted admin.
+Product image uploads are resized (maximum 1800px) and converted to WebP in the browser when supported, then stored in Supabase Storage. Videos are stored as uploaded; transcoding is not included. Media files are public so storefront product images and videos can load without exposing admin operations. Database writes, media uploads, and deletes require an authenticated user with the admin role.
 
 ## Structure
 

@@ -10,20 +10,21 @@ export const siteConfig = {
     "Handmade genuine leather bags, wallets, belts and accessories, crafted in Egypt with attention to every detail.",
   url:
     process.env.NEXT_PUBLIC_SITE_URL ??
-    "https://hy-handmade-leather-store-5zh0k06bs-yasminsami2.vercel.app",
+    "https://hy-handmade-leather-store.vercel.app",
   currency: "EGP",
   locale: "en-EG",
   contact: {
-    email: "hello@hyleather.example",
-    phone: "+20 100 000 0000",
-    whatsappNumber: process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "201000000000",
+    email: "hyhandemade@gmail.com",
+    phone: "+20 10 95789460",
+    whatsappNumber: "201095789460",
     address: "Egypt",
     hours: "Daily, 10:00 – 20:00",
   },
   social: {
-    instagram: "https://www.instagram.com/hy_hand_made_products?utm_source=qr&cplk=dHI1OWI4Zmpubmd0",
-    instagramHandle: "@hy_hand_made_products",
-    facebook: "https://www.facebook.com/share/19ncDKidMe/",
+    instagram: "https://www.instagram.com/hy_handmade_leather?hvrq=OGFidG5ndDJ1dG5p",
+    instagramHandle: "@hy_handmade_leather",
+    facebook: "https://www.facebook.com/share/1MgMiv6z2d/",
+    tiktok: "https://www.tiktok.com/@hy_handmade_leather?_r=1&_t=ZS-9CI2Uyx0HXY",
   },
   shipping: {
     flatRate: 60,

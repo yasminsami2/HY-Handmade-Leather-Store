@@ -5,6 +5,3 @@ export function getSupabaseConfig() {
   return { url, anonKey };
 }
 
-export function getAdminEmail() {
-  return process.env.CMS_ADMIN_EMAIL?.trim().toLowerCase() ?? "";
-}

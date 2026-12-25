@@ -27,6 +27,17 @@ interface ProductRow {
   deleted_at?: string | null;
 }
 
+function isSupabaseNetworkFailure(error: unknown): boolean {
+  let current = error;
+  for (let depth = 0; depth < 5 && current && typeof current === "object"; depth += 1) {
+    const record = current as { cause?: unknown; message?: unknown; name?: unknown };
+    if (typeof record.message === "string" && (record.message.includes("TypeError: fetch failed") || record.message === "fetch failed")) return true;
+    if (record.name === "TypeError") return true;
+    current = record.cause;
+  }
+  return false;
+}
+
 function mapProduct(row: ProductRow, effectiveDiscountPrice?: number, categoryName?: string, offerRefreshAt?: string): Product {
   return {
     id: row.id,
@@ -129,7 +140,12 @@ const localRepository: ProductRepository = {
   async getAll() {
     const client = getPublicSupabaseClient();
     if (client) {
-      return getCmsProducts(client);
+      try {
+        return await getCmsProducts(client);
+      } catch (error) {
+        if (!isSupabaseNetworkFailure(error)) throw error;
+        console.warn("[product-catalog] Supabase unavailable; using bundled products.", { category: "network" });
+      }
     }
     return products;
   },
@@ -142,41 +158,51 @@ const localRepository: ProductRepository = {
   async getCategories() {
     const client = getPublicSupabaseClient();
     if (client) {
-      const { data, error } = await client
-        .from("categories")
-        .select("*")
-        .eq("published", true)
-        .order("display_order")
-        .order("name");
-      if (error) throw new Error(`Could not load categories: ${error.message}`);
-      return (data ?? []).map((row) => ({
-        slug: row.slug,
-        name: row.name,
-        description: row.description,
-        image: row.image,
-        displayOrder: row.display_order,
-        published: row.published,
-      })) as Category[];
+      try {
+        const { data, error } = await client
+          .from("categories")
+          .select("*")
+          .eq("published", true)
+          .order("display_order")
+          .order("name");
+        if (error) throw new Error(`Could not load categories: ${error.message}`);
+        return (data ?? []).map((row) => ({
+          slug: row.slug,
+          name: row.name,
+          description: row.description,
+          image: row.image,
+          displayOrder: row.display_order,
+          published: row.published,
+        })) as Category[];
+      } catch (error) {
+        if (!isSupabaseNetworkFailure(error)) throw error;
+        console.warn("[product-catalog] Supabase unavailable; using bundled categories.", { category: "network" });
+      }
     }
     return categories.map((category, displayOrder) => ({ ...category, displayOrder }));
   },
   async getCollections() {
     const client = getPublicSupabaseClient();
     if (client) {
-      const { data, error } = await client
-        .from("collections")
-        .select("*")
-        .eq("published", true)
-        .order("name");
-      if (error) throw new Error(`Could not load collections: ${error.message}`);
-      return (data ?? []).map((row) => ({
-        slug: row.slug,
-        name: row.name,
-        description: row.description,
-        categories: row.category_slugs,
-        image: row.image,
-        published: row.published,
-      })) as Collection[];
+      try {
+        const { data, error } = await client
+          .from("collections")
+          .select("*")
+          .eq("published", true)
+          .order("name");
+        if (error) throw new Error(`Could not load collections: ${error.message}`);
+        return (data ?? []).map((row) => ({
+          slug: row.slug,
+          name: row.name,
+          description: row.description,
+          categories: row.category_slugs,
+          image: row.image,
+          published: row.published,
+        })) as Collection[];
+      } catch (error) {
+        if (!isSupabaseNetworkFailure(error)) throw error;
+        console.warn("[product-catalog] Supabase unavailable; using bundled collections.", { category: "network" });
+      }
     }
     return collections;
   },
@@ -186,6 +212,25 @@ const repository: ProductRepository = localRepository;
 
 export const productService = {
   getAll: () => repository.getAll(),
+  async getByIds(ids: string[]) {
+    const requested = new Set(ids);
+    const client = getPublicSupabaseClient();
+    if (client) {
+      let cmsProducts: Product[];
+      try {
+        cmsProducts = await getCmsProducts(client);
+      } catch (error) {
+        throw new Error("Could not load the product catalog.", { cause: error });
+      }
+
+      // When CMS is configured, it is the storefront's source of truth. Do not
+      // make bundled demo products look available in cart/checkout if they are
+      // absent or unpublished in the CMS catalog.
+      return cmsProducts.filter((product) => requested.has(product.id) || requested.has(product.slug));
+    }
+
+    return products.filter((product) => requested.has(product.id) || requested.has(product.slug));
+  },
   getBySlug: (slug: string) => repository.getBySlug(slug),
   getById: (id: string) => repository.getById(id),
   getCategories: () => repository.getCategories(),

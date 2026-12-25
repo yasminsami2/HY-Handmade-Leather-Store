@@ -9,7 +9,9 @@ export async function middleware(request: NextRequest) {
   if (isAdminPage) forwardedHeaders.set("x-cms-admin-layout", "true");
   const forwardRequest = () => NextResponse.next({ request: { headers: forwardedHeaders } });
   if (!isAdminPage) return NextResponse.next();
-  if (pathname === "/admin/login" || pathname === "/admin/auth/callback") return forwardRequest();
+  if (pathname === "/admin/login" || pathname === "/admin/auth/callback" || pathname === "/admin/auth/password") {
+    return forwardRequest();
+  }
 
   const config = getSupabaseConfig();
   if (!config) {

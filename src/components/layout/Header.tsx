@@ -49,7 +49,7 @@ export function Header({ settings }: { settings: (typeof defaultSiteContent)["se
 
   return (
     <header className="ambient-header sticky top-0 z-40 border-b border-sand bg-cream/95 backdrop-blur">
-      <div className="container-page grid h-[68px] grid-cols-[1fr_auto_1fr] items-center">
+      <div className="container-page grid h-[76px] grid-cols-[1fr_auto_1fr] items-center">
         <div className="flex items-center">
           <button
             ref={menuTriggerRef}

@@ -1,6 +1,7 @@
 /** @type {import("next").NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  logging: { incomingRequests: false },
   images: {
     formats: ["image/avif", "image/webp"],
     remotePatterns: [

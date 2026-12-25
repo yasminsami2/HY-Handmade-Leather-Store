@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Check, Eye, EyeOff, LogOut, Plus, Search, Trash2, Upload, X } from "lucide-react";
+import { categories as storefrontCategories } from "@/data/categories";
 import { defaultSiteContent, type SiteContentKey } from "@/data/siteContent";
 import type { Category, Collection, Offer, Product, ProductColor } from "@/types";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
@@ -153,6 +154,16 @@ export function AdminDashboard() {
   const [editingOffer, setEditingOffer] = useState<OfferDraft | null>(null);
   const [editingContentKey, setEditingContentKey] = useState<SiteContentKey>("home");
   const [contentPublished, setContentPublished] = useState(true);
+  const productCategoryOptions = categories.length ? categories : storefrontCategories;
+
+  function categoryOptionsForProduct(categorySlug: Product["category"]) {
+    const options = [...productCategoryOptions];
+    if (!options.some((category) => category.slug === categorySlug)) {
+      const knownCategory = storefrontCategories.find((category) => category.slug === categorySlug);
+      if (knownCategory) options.push(knownCategory);
+    }
+    return options;
+  }
 
   async function loadDashboard() {
     setLoading(true);
@@ -470,7 +481,7 @@ export function AdminDashboard() {
               <div className="card p-6">
                 <h2 className="font-display text-xl">Your catalog</h2>
                 <p className="mt-2 text-sm text-ink/70">Search the catalog, update product details and photos, and manage storefront visibility.</p>
-                <button type="button" className="btn btn-primary mt-5" onClick={() => { setTab("products"); setEditingProduct(blankProduct(categories[0]?.slug)); }}>Add a product</button>
+                <button type="button" className="btn btn-primary mt-5" onClick={() => { setTab("products"); setEditingProduct(blankProduct(productCategoryOptions[0]?.slug)); }}>Add a product</button>
               </div>
               <div className="card p-6">
                 <h2 className="font-display text-xl">Media library</h2>
@@ -496,14 +507,14 @@ export function AdminDashboard() {
               </div>
               <div className="flex gap-2">
                 <button type="button" className={buttonClass} onClick={() => setTab("media")}>Media library</button>
-                <button type="button" className="btn btn-primary" onClick={() => setEditingProduct(blankProduct(categories[0]?.slug))}><Plus className="h-4 w-4" />Add product</button>
+                <button type="button" className="btn btn-primary" onClick={() => setEditingProduct(blankProduct(productCategoryOptions[0]?.slug))}><Plus className="h-4 w-4" />Add product</button>
               </div>
             </div>
 
             {editingProduct ? (
               <ProductEditor
                 product={editingProduct}
-                categories={categories}
+                categories={categoryOptionsForProduct(editingProduct.category)}
                 media={media}
                 onChange={setEditingProduct}
                 onSave={saveProduct}
@@ -519,7 +530,7 @@ export function AdminDashboard() {
                   {visibleProducts.map((product) => (
                     <tr key={product.id} className="border-b border-sand/70 last:border-0">
                       <td className="p-4"><div className="flex items-center gap-3">{product.images[0] ? <img src={product.images[0]} alt="" className="h-14 w-12 rounded object-cover" /> : <div className="flex h-14 w-12 items-center justify-center rounded bg-sand text-espresso" aria-label="No product photo">—</div>}<div><span className="block font-medium text-espresso">{product.name}</span><span className="text-xs text-ink/55">{product.sku}</span></div></div></td>
-                      <td className="p-4">{categories.find((category) => category.slug === product.category)?.name ?? product.category}</td>
+                      <td className="p-4">{productCategoryOptions.find((category) => category.slug === product.category)?.name ?? product.category}</td>
                       <td className="p-4">EGP {product.price.toLocaleString()}</td>
                       <td className="p-4"><span className={product.published ? "text-leather" : "text-ink/55"}>{product.published ? "Published" : "Hidden"}</span></td>
                       <td className="p-4"><div className="flex gap-2"><button type="button" className={buttonClass} onClick={() => setEditingProduct(productDraftFromProduct(product))}>Edit</button><button type="button" className={buttonClass} onClick={() => void setProductPublished(product)} aria-label={product.published ? `Hide ${product.name}` : `Publish ${product.name}`} title={product.published ? "Hide product" : "Publish product"}>{product.published ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button><button type="button" aria-label={`Delete ${product.name}`} className={`${buttonClass} text-red-800`} onClick={() => void deleteProduct(product)}><Trash2 className="h-4 w-4" /></button></div></td>

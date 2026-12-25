@@ -4,12 +4,15 @@ import { cn } from "@/lib/utils";
 
 export function Logo({ className, light = false }: { className?: string; light?: boolean }) {
   return (
-    <Link href="/" aria-label="HY Handmade Leather Products, home" className={cn("inline-flex items-center gap-3", className)}>
-      <Image src="/logo/hy-mark.svg" alt="" width={40} height={40} priority className={light ? "invert brightness-200" : ""} />
-      <span className="leading-tight">
-        <span className={cn("block font-display text-xl", light ? "text-cream" : "text-espresso")}>HY</span>
-        <span className={cn("block text-[11px] tracking-[0.18em]", light ? "text-sand" : "text-leather")}>Handmade Leather</span>
-      </span>
+    <Link href="/" aria-label="HY Handmade Leather Products, home" className={cn("block shrink-0", className)}>
+      <Image
+        src="/logo/hy-handmade-logo.png"
+        alt=""
+        width={675}
+        height={525}
+        priority
+        className={cn("h-auto", light ? "w-44 rounded-[2px] shadow-sm" : "w-[96px]")}
+      />
     </Link>
   );
 }

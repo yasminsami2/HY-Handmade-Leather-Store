@@ -123,6 +123,9 @@ export function MobileMenu({
             <a href={settings.facebook} target="_blank" rel="noopener noreferrer" aria-label="Facebook" className={iconButton}>
               <Facebook className="h-5 w-5" aria-hidden />
             </a>
+            <a href={settings.tiktok} target="_blank" rel="noopener noreferrer" aria-label="TikTok" className={iconButton}>
+              <span className="text-xs font-semibold" aria-hidden>TikTok</span>
+            </a>
             <a href={buildWhatsAppLink(undefined, settings.whatsappNumber)} target="_blank" rel="noopener noreferrer" aria-label="WhatsApp" className={iconButton}>
               <MessageCircle className="h-5 w-5" aria-hidden />
             </a>

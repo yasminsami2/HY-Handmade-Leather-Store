@@ -1,0 +1,1800 @@
+diff --git a/README.md b/README.md
+index 3452cfd..38cbce5 100644
+--- a/README.md
++++ b/README.md
+@@ -11,7 +11,7 @@ npm run typecheck
+ npm run build
+ ```
+ 
+-Copy `.env.example` to `.env.local` and configure the Supabase public values and owner email. The service-role key is only needed temporarily to seed the initial data; never expose it in browser code or add it to Vercel.
++Copy `.env.example` to `.env.local` and configure the Supabase public values. Admin access is assigned to authenticated user IDs through Supabase roles. The service-role key is only needed temporarily to seed the initial data; never expose it in browser code or add it to Vercel.
+ 
+ ## Storefront routes
+ 
+@@ -26,14 +26,17 @@ Without Supabase public configuration, the storefront uses its existing local ca
+ 
+ ## Supabase CMS setup
+ 
+-1. Create/use the Supabase project and copy its project URL and publishable (or legacy anon) key into `.env.local` as `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Set `CMS_ADMIN_EMAIL` to the owner's email (`hyhandemade@gmail.com` for the current migration).
+-2. In the Supabase SQL Editor, run `supabase/migrations/202611120001_cms.sql`. It creates the CMS schema, owner allowlist, row-level security policies, and public media bucket.
+-3. In Supabase Authentication, invite/create the owner Auth user using the same email. Enable email sign-in, disable public sign-ups, set the production Site URL, and allow both `http://localhost:3000/admin/auth/callback` and `https://YOUR_PRODUCTION_HOST/admin/auth/callback` as redirect URLs.
+-4. For the one-time initial import only, add `SUPABASE_SERVICE_ROLE_KEY` to your ignored local `.env.local`, then run `npm run cms:seed`. The import ignores existing rows, so running it again does not overwrite CMS edits. Remove the service-role key from the local file when finished. Do not configure this key in Vercel.
+-5. Add only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `CMS_ADMIN_EMAIL` to the Vercel Production, Preview, and Development environments as appropriate. Redeploy after setting them.
+-6. Visit `/admin/login`, request the sign-in link using the invited owner email, and complete login. The first successful callback links that Auth user to the allowlisted CMS owner record.
+-
+-Product image uploads are resized (maximum 1800px) and converted to WebP in the browser when supported, then stored in Supabase Storage. Videos are stored as uploaded; transcoding is not included. Media files are public so storefront product images and videos can load without exposing admin operations. Database writes, media uploads, and deletes require the authenticated allowlisted admin.
++1. Copy the Supabase project URL and publishable (or legacy anon) key into `.env.local` as `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
++2. In the Supabase SQL Editor, run the migrations in filename order: `202611120001_cms.sql`, `202612170001_phase1_admin_roles_soft_delete.sql`, then `202612170002_phase2_categories_offers.sql`.
++3. Disable public sign-ups, enable email sign-in, set the Site URL, and allow both `http://localhost:3000/admin/auth/callback` and `https://YOUR_PRODUCTION_HOST/admin/auth/callback` as redirect URLs.
++4. Create or invite each administrator Auth user, then assign the admin role separately through a trusted Supabase SQL session:
++   `insert into public.cms_admin_roles (user_id, role) select id, 'admin' from auth.users where lower(email) = lower('admin@example.com') on conflict (user_id) do nothing;`
++   Replace the example email with the account to grant access to. Public accounts cannot grant themselves admin access.
++5. For the one-time initial import only, add `SUPABASE_SERVICE_ROLE_KEY` to your ignored local `.env.local`, then run `npm run cms:seed`. The import ignores existing rows, preserving existing edits and IDs. Remove the service-role key when finished; never configure it in Vercel.
++6. Add only `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to Vercel environments as appropriate. Redeploy after setting them.
++7. Visit `/admin/login`, request a sign-in link for an account with an assigned admin role, and complete login.
++
++Product image uploads are resized (maximum 1800px) and converted to WebP in the browser when supported, then stored in Supabase Storage. Videos are stored as uploaded; transcoding is not included. Media files are public so storefront product images and videos can load without exposing admin operations. Database writes, media uploads, and deletes require an authenticated user with the admin role.
+ 
+ ## Structure
+ 
+diff --git a/scripts/seed-cms.ts b/scripts/seed-cms.ts
+index 6c6a39b..0e2c685 100644
+--- a/scripts/seed-cms.ts
++++ b/scripts/seed-cms.ts
+@@ -36,7 +36,7 @@ async function seed() {
+     video_urls: [],
+     created_at: product.createdAt,
+   }));
+-  const categoryRows = categories.map((item) => ({ ...item, published: true }));
++  const categoryRows = categories.map((item, display_order) => ({ ...item, display_order, published: true }));
+   const collectionRows = collections.map(({ categories: categorySlugs, ...item }) => ({
+     ...item,
+     category_slugs: categorySlugs,
+diff --git a/src/app/admin/auth/callback/route.ts b/src/app/admin/auth/callback/route.ts
+index c10382d..0dcdc4f 100644
+--- a/src/app/admin/auth/callback/route.ts
++++ b/src/app/admin/auth/callback/route.ts
+@@ -1,5 +1,4 @@
+ import { NextResponse, type NextRequest } from "next/server";
+-import { getAdminEmail } from "@/lib/supabase/config";
+ import { getServerSupabaseClient } from "@/lib/supabase/server";
+ 
+ export async function GET(request: NextRequest) {
+@@ -10,13 +9,17 @@ export async function GET(request: NextRequest) {
+   if (exchangeError) return NextResponse.redirect(new URL("/admin/login?error=link", request.url));
+ 
+   const { data: { user }, error: userError } = await supabase.auth.getUser();
+-  if (userError || user?.email?.trim().toLowerCase() !== getAdminEmail()) {
++  if (userError || !user) {
+     await supabase.auth.signOut();
+     return NextResponse.redirect(new URL("/admin/login?error=not-authorized", request.url));
+   }
+ 
+-  const { data: claimed, error: claimError } = await supabase.rpc("claim_cms_admin");
+-  if (claimError || !claimed) {
++  const { data: membership, error: membershipError } = await supabase
++    .from("cms_admin_roles")
++    .select("role")
++    .eq("user_id", user.id)
++    .maybeSingle();
++  if (membershipError || membership?.role !== "admin") {
+     await supabase.auth.signOut();
+     return NextResponse.redirect(new URL("/admin/login?error=setup", request.url));
+   }
+diff --git a/src/app/admin/page.tsx b/src/app/admin/page.tsx
+index 8560b39..a40afdd 100644
+--- a/src/app/admin/page.tsx
++++ b/src/app/admin/page.tsx
+@@ -1,7 +1,7 @@
+ import type { Metadata } from "next";
+ import { AdminDashboard } from "@/components/admin/AdminDashboard";
+ 
+-export const metadata: Metadata = { title: "Content dashboard" };
++export const metadata: Metadata = { title: "Admin dashboard" };
+ 
+ export default function AdminPage() {
+   return <AdminDashboard />;
+diff --git a/src/app/api/admin/content/route.ts b/src/app/api/admin/content/route.ts
+index edc034a..98ed968 100644
+--- a/src/app/api/admin/content/route.ts
++++ b/src/app/api/admin/content/route.ts
+@@ -13,7 +13,18 @@ export async function GET() {
+   return NextResponse.json(
+     Object.entries(defaultSiteContent).map(([key, fallback]) => {
+       const row = saved.get(key);
+-      return { key, content: row?.content ?? fallback, published: row?.published ?? true, updated_at: row?.updated_at ?? null };
++      const content = { ...fallback, ...(row?.content ?? {}) };
++      const resolvedContent = key === "settings" ? {
++        ...content,
++        email: defaultSiteContent.settings.email,
++        phone: defaultSiteContent.settings.phone,
++        whatsappNumber: defaultSiteContent.settings.whatsappNumber,
++        instagram: defaultSiteContent.settings.instagram,
++        instagramHandle: defaultSiteContent.settings.instagramHandle,
++        facebook: defaultSiteContent.settings.facebook,
++        tiktok: defaultSiteContent.settings.tiktok,
++      } : content;
++      return { key, content: resolvedContent, published: row?.published ?? true, updated_at: row?.updated_at ?? null };
+     }),
+   );
+ }
+diff --git a/src/app/api/admin/offers/[id]/route.ts b/src/app/api/admin/offers/[id]/route.ts
+new file mode 100644
+index 0000000..e79caa7
+--- /dev/null
++++ b/src/app/api/admin/offers/[id]/route.ts
+@@ -0,0 +1,42 @@
++import { NextResponse } from "next/server";
++import { revalidateStorefront } from "@/lib/cms/revalidate";
++import { requireAdmin } from "@/lib/supabase/admin";
++import { z } from "zod";
++
++interface RouteContext {
++  params: Promise<{ id: string }>;
++}
++
++export async function PATCH(request: Request, { params }: RouteContext) {
++  const auth = await requireAdmin();
++  if (auth.response) return auth.response;
++  const { id } = await params;
++  let input: unknown;
++  try {
++    input = await request.json();
++  } catch {
++    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
++  }
++  const parsed = z.object({ enabled: z.boolean() }).safeParse(input);
++  if (!parsed.success) return NextResponse.json({ error: "Choose whether the offer is enabled." }, { status: 400 });
++  const { data: current, error: lookupError } = await auth.client
++    .from("offers")
++    .select("*, offer_products(product_id)")
++    .eq("id", id)
++    .maybeSingle();
++  if (lookupError) return NextResponse.json({ error: `Could not load offer: ${lookupError.message}` }, { status: 500 });
++  if (!current) return NextResponse.json({ error: "Offer not found." }, { status: 404 });
++  const { error } = await auth.client.rpc("save_admin_offer", {
++    p_id: id,
++    p_name: current.name,
++    p_discount_type: current.discount_type,
++    p_discount_value: current.discount_value,
++    p_starts_at: current.starts_at,
++    p_ends_at: current.ends_at,
++    p_enabled: parsed.data.enabled,
++    p_product_ids: (current.offer_products ?? []).map((item: { product_id: string }) => item.product_id),
++  });
++  if (error) return NextResponse.json({ error: error.message || "Could not update offer." }, { status: error.code === "23P01" ? 409 : 400 });
++  revalidateStorefront();
++  return NextResponse.json({ success: true });
++}
+diff --git a/src/app/api/admin/offers/route.ts b/src/app/api/admin/offers/route.ts
+new file mode 100644
+index 0000000..ee5b27f
+--- /dev/null
++++ b/src/app/api/admin/offers/route.ts
+@@ -0,0 +1,78 @@
++import { NextResponse } from "next/server";
++import { offerInputSchema } from "@/lib/cms/validation";
++import { revalidateStorefront } from "@/lib/cms/revalidate";
++import { requireAdmin } from "@/lib/supabase/admin";
++
++function offerFromRow(row: Record<string, unknown>) {
++  const assignments = row.offer_products as { product_id: string }[] | null;
++  return {
++    id: row.id,
++    name: row.name,
++    discountType: row.discount_type,
++    discountValue: Number(row.discount_value),
++    startsAt: row.starts_at,
++    endsAt: row.ends_at,
++    enabled: row.enabled,
++    productIds: (assignments ?? []).map((item) => item.product_id),
++  };
++}
++
++export async function GET() {
++  const auth = await requireAdmin();
++  if (auth.response) return auth.response;
++  const { data, error } = await auth.client
++    .from("offers")
++    .select("*, offer_products(product_id)")
++    .order("starts_at", { ascending: false });
++  if (error) return NextResponse.json({ error: `Could not load offers: ${error.message}` }, { status: 500 });
++  return NextResponse.json((data ?? []).map((row) => offerFromRow(row)));
++}
++
++async function saveOffer(request: Request, id: string | null) {
++  const auth = await requireAdmin();
++  if (auth.response) return auth.response;
++  let input: unknown;
++  try {
++    input = await request.json();
++  } catch {
++    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
++  }
++  const parsed = offerInputSchema.safeParse(input);
++  if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid offer details." }, { status: 400 });
++  const offerId = id ?? crypto.randomUUID();
++  const { data, error } = await auth.client.rpc("save_admin_offer", {
++    p_id: offerId,
++    p_name: parsed.data.name,
++    p_discount_type: parsed.data.discountType,
++    p_discount_value: parsed.data.discountValue,
++    p_starts_at: parsed.data.startsAt,
++    p_ends_at: parsed.data.endsAt,
++    p_enabled: parsed.data.enabled,
++    p_product_ids: parsed.data.productIds,
++  });
++  if (error) {
++    const status = error.code === "23P01" ? 409 : error.code === "P0002" ? 404 : 400;
++    return NextResponse.json({ error: error.message || "Could not save offer." }, { status });
++  }
++  revalidateStorefront();
++  return NextResponse.json({ id: data, ...parsed.data });
++}
++
++export async function POST(request: Request) {
++  return saveOffer(request, null);
++}
++
++export async function PUT(request: Request) {
++  let body: unknown;
++  try {
++    body = await request.json();
++  } catch {
++    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
++  }
++  if (!body || typeof body !== "object" || !("id" in body) || typeof body.id !== "string") {
++    return NextResponse.json({ error: "Offer ID is required." }, { status: 400 });
++  }
++  const id = body.id;
++  const { id: _id, ...offer } = body;
++  return saveOffer(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(offer) }), id);
++}
+diff --git a/src/app/api/admin/products/[id]/route.ts b/src/app/api/admin/products/[id]/route.ts
+index 46688ec..237a621 100644
+--- a/src/app/api/admin/products/[id]/route.ts
++++ b/src/app/api/admin/products/[id]/route.ts
+@@ -20,10 +20,20 @@ export async function PUT(request: Request, { params }: RouteContext) {
+   const parsed = productInputSchema.safeParse(input);
+   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid product details." }, { status: 400 });
+ 
++  const { data: existing, error: lookupError } = await auth.client
++    .from("products")
++    .select("slug")
++    .eq("id", id)
++    .is("deleted_at", null)
++    .maybeSingle();
++  if (lookupError) return NextResponse.json({ error: `Could not load product: ${lookupError.message}` }, { status: 500 });
++  if (!existing) return NextResponse.json({ error: "Product not found." }, { status: 404 });
++
+   const { data, error } = await auth.client
+     .from("products")
+-    .update(productToRow(parsed.data, id))
++    .update(productToRow({ ...parsed.data, slug: existing.slug }, id))
+     .eq("id", id)
++    .is("deleted_at", null)
+     .select("*")
+     .maybeSingle();
+   if (error) return NextResponse.json({ error: `Could not update product: ${error.message}` }, { status: error.code === "23505" ? 409 : 500 });
+@@ -36,7 +46,13 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
+   const auth = await requireAdmin();
+   if (auth.response) return auth.response;
+   const { id } = await params;
+-  const { data, error } = await auth.client.from("products").delete().eq("id", id).select("id").maybeSingle();
++  const { data, error } = await auth.client
++    .from("products")
++    .update({ published: false, deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
++    .eq("id", id)
++    .is("deleted_at", null)
++    .select("id")
++    .maybeSingle();
+   if (error) return NextResponse.json({ error: `Could not delete product: ${error.message}` }, { status: 500 });
+   if (!data) return NextResponse.json({ error: "Product not found." }, { status: 404 });
+   revalidateStorefront();
+diff --git a/src/app/api/admin/products/route.ts b/src/app/api/admin/products/route.ts
+index 170990f..5b64a93 100644
+--- a/src/app/api/admin/products/route.ts
++++ b/src/app/api/admin/products/route.ts
+@@ -9,6 +9,7 @@ export async function GET() {
+   const { data, error } = await auth.client
+     .from("products")
+     .select("*")
++    .is("deleted_at", null)
+     .order("created_at", { ascending: false });
+   if (error) return NextResponse.json({ error: `Could not load products: ${error.message}` }, { status: 500 });
+   return NextResponse.json((data ?? []).map((row) => productFromRow(row)));
+diff --git a/src/app/api/admin/taxonomy/[kind]/route.ts b/src/app/api/admin/taxonomy/[kind]/route.ts
+index 10debda..8873722 100644
+--- a/src/app/api/admin/taxonomy/[kind]/route.ts
++++ b/src/app/api/admin/taxonomy/[kind]/route.ts
+@@ -17,7 +17,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
+   if (auth.response) return auth.response;
+   const { kind } = await params;
+   if (!isTaxonomyKind(kind)) return NextResponse.json({ error: "Unknown taxonomy type." }, { status: 404 });
+-  const { data, error } = await auth.client.from(kind).select("*").order("name");
++  const { data, error } = await auth.client.from(kind).select("*").order(kind === "categories" ? "display_order" : "name").order("name");
+   if (error) return NextResponse.json({ error: `Could not load ${kind}: ${error.message}` }, { status: 500 });
+   if (kind === "collections") {
+     return NextResponse.json((data ?? []).map(({ category_slugs, ...row }) => ({
+@@ -25,7 +25,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
+       categories: category_slugs,
+     })));
+   }
+-  return NextResponse.json(data);
++  return NextResponse.json((data ?? []).map(({ display_order, ...row }) => ({ ...row, ...(kind === "categories" ? { displayOrder: display_order } : {}) })));
+ }
+ 
+ export async function POST(request: Request, { params }: RouteContext) {
+@@ -43,10 +43,12 @@ export async function POST(request: Request, { params }: RouteContext) {
+   if (kind === "categories") {
+     const parsed = categoryInputSchema.safeParse(input);
+     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid category." }, { status: 400 });
+-    const { data, error } = await auth.client.from("categories").upsert(parsed.data).select("*").single();
++    const { displayOrder, ...category } = parsed.data;
++    const { data, error } = await auth.client.from("categories").upsert({ ...category, display_order: displayOrder }).select("*").single();
+     if (error) return NextResponse.json({ error: `Could not save category: ${error.message}` }, { status: 500 });
+     revalidateStorefront();
+-    return NextResponse.json(data);
++    const { display_order, ...row } = data;
++    return NextResponse.json({ ...row, displayOrder: display_order });
+   }
+ 
+   const parsed = collectionInputSchema.safeParse(input);
+diff --git a/src/app/api/products/route.ts b/src/app/api/products/route.ts
+index 5100bfb..4654a51 100644
+--- a/src/app/api/products/route.ts
++++ b/src/app/api/products/route.ts
+@@ -1,6 +1,8 @@
+ import { NextResponse } from "next/server";
+ import { productService } from "@/services/productService";
+ 
++export const dynamic = "force-dynamic";
++
+ export async function GET(request: Request) {
+   const search = new URL(request.url).searchParams.get("ids") ?? "";
+   const ids = [...new Set(search.split(",").filter(Boolean))];
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index af398a9..873d869 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -13,6 +13,8 @@ import { productService } from "@/services/productService";
+ import { getSiteContent } from "@/services/siteContentService";
+ import type { CategorySlug } from "@/types";
+ 
++export const dynamic = "force-dynamic";
++
+ const primaryCategorySlugs: CategorySlug[] = [
+   "womens-bags",
+   "tote-bags",
+@@ -44,10 +46,8 @@ export default async function HomePage() {
+   ]);
+ 
+   const heroProduct = featured[0];
+-  const primary = primaryCategorySlugs.flatMap((slug) =>
+-    categories.filter((c) => c.slug === slug),
+-  );
+-  const more = categories.filter((c) => !primaryCategorySlugs.includes(c.slug));
++  const primary = categories.filter((category) => primaryCategorySlugs.includes(category.slug));
++  const more = categories.filter((category) => !primaryCategorySlugs.includes(category.slug));
+   const featuredCollections = ["women", "men", "wallets"].flatMap((slug) =>
+     collections.filter((c) => c.slug === slug),
+   );
+diff --git a/src/app/products/[slug]/page.tsx b/src/app/products/[slug]/page.tsx
+index d819b26..423415a 100644
+--- a/src/app/products/[slug]/page.tsx
++++ b/src/app/products/[slug]/page.tsx
+@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
+ import { ProductDetails } from "@/components/products/ProductDetails";
+ import { productService } from "@/services/productService";
+ 
++export const dynamic = "force-dynamic";
++
+ export async function generateMetadata({
+   params,
+ }: {
+diff --git a/src/app/shop/page.tsx b/src/app/shop/page.tsx
+index 3bc652c..40efb45 100644
+--- a/src/app/shop/page.tsx
++++ b/src/app/shop/page.tsx
+@@ -1,7 +1,8 @@
+ import { ShopCatalog } from "@/components/products/ShopCatalog";
+-import { categories, collections } from "@/data/categories";
+ import { productService } from "@/services/productService";
+ 
++export const dynamic = "force-dynamic";
++
+ type SearchParams = {
+   q?: string;
+   category?: string;
+@@ -14,7 +15,9 @@ export default async function ShopPage({
+ }: {
+   searchParams: Promise<SearchParams>;
+ }) {
+-  const [products, params] = await Promise.all([productService.getAll(), searchParams]);
++  const [products, categories, collections, params] = await Promise.all([
++    productService.getAll(), productService.getCategories(), productService.getCollections(), searchParams,
++  ]);
+   const catalogKey = [params.q, params.category, params.collection, params.sort].join("|");
+ 
+   return (
+diff --git a/src/components/admin/AdminDashboard.tsx b/src/components/admin/AdminDashboard.tsx
+index f03728e..c6a0870 100644
+--- a/src/components/admin/AdminDashboard.tsx
++++ b/src/components/admin/AdminDashboard.tsx
+@@ -1,12 +1,12 @@
+ "use client";
+ 
+ import { useEffect, useMemo, useState, type FormEvent } from "react";
+-import { Check, LogOut, Plus, Search, Trash2, Upload, X } from "lucide-react";
++import { Check, Eye, EyeOff, LogOut, Plus, Search, Trash2, Upload, X } from "lucide-react";
+ import { defaultSiteContent, type SiteContentKey } from "@/data/siteContent";
+-import type { Category, Collection, Product, ProductColor } from "@/types";
++import type { Category, Collection, Offer, Product, ProductColor } from "@/types";
+ import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
+ 
+-type Tab = "overview" | "products" | "media" | "taxonomy" | "content";
++type Tab = "overview" | "products" | "media" | "taxonomy" | "content" | "offers";
+ type MediaItem = {
+   id: string;
+   public_url: string;
+@@ -18,21 +18,23 @@ type MediaItem = {
+ };
+ type CmsContent = { key: SiteContentKey; content: Record<string, unknown>; published: boolean };
+ type ProductDraft = Omit<Product, "createdAt"> & { createdAt?: string };
++type OfferDraft = Omit<Offer, "id"> & { id?: string };
+ type TaxonomyDraft = {
+   slug: string;
+   name: string;
+   description: string;
+   image: string;
+   published: boolean;
++  displayOrder?: number;
++  editingExisting?: boolean;
+   categories?: string[];
+ };
+ 
+ const tabs: { id: Tab; label: string }[] = [
+   { id: "overview", label: "Overview" },
+   { id: "products", label: "Products" },
+-  { id: "media", label: "Media library" },
+-  { id: "taxonomy", label: "Categories & collections" },
+-  { id: "content", label: "Website content" },
++  { id: "taxonomy", label: "Categories" },
++  { id: "offers", label: "Offers" },
+ ];
+ 
+ const blankProduct = (category = "accessories"): ProductDraft => ({
+@@ -59,6 +61,24 @@ const blankProduct = (category = "accessories"): ProductDraft => ({
+ 
+ const asLines = (value: unknown) => Array.isArray(value) ? value.join("\n") : "";
+ 
++function localDateTime(value: string) {
++  const date = new Date(value);
++  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
++}
++
++function blankOffer(): OfferDraft {
++  const now = new Date();
++  return {
++    name: "",
++    discountType: "percentage",
++    discountValue: 10,
++    startsAt: localDateTime(now.toISOString()),
++    endsAt: localDateTime(new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()),
++    enabled: true,
++    productIds: [],
++  };
++}
++
+ async function api<T>(url: string, init?: RequestInit): Promise<T> {
+   const response = await fetch(url, {
+     ...init,
+@@ -121,14 +141,16 @@ export function AdminDashboard() {
+   const [collections, setCollections] = useState<Collection[]>([]);
+   const [media, setMedia] = useState<MediaItem[]>([]);
+   const [content, setContent] = useState<CmsContent[]>([]);
++  const [offers, setOffers] = useState<Offer[]>([]);
+   const [loading, setLoading] = useState(true);
+   const [notice, setNotice] = useState("");
+   const [error, setError] = useState("");
+   const [search, setSearch] = useState("");
+-  const [productFilter, setProductFilter] = useState<"all" | "published" | "draft">("all");
++  const [productFilter, setProductFilter] = useState<"all" | "published" | "hidden">("all");
+   const [editingProduct, setEditingProduct] = useState<ProductDraft | null>(null);
+   const [taxonomyKind, setTaxonomyKind] = useState<"categories" | "collections">("categories");
+   const [editingTaxonomy, setEditingTaxonomy] = useState<TaxonomyDraft | null>(null);
++  const [editingOffer, setEditingOffer] = useState<OfferDraft | null>(null);
+   const [editingContentKey, setEditingContentKey] = useState<SiteContentKey>("home");
+   const [contentPublished, setContentPublished] = useState(true);
+ 
+@@ -136,18 +158,20 @@ export function AdminDashboard() {
+     setLoading(true);
+     setError("");
+     try {
+-      const [nextProducts, nextCategories, nextCollections, nextMedia, nextContent] = await Promise.all([
++      const [nextProducts, nextCategories, nextCollections, nextMedia, nextContent, nextOffers] = await Promise.all([
+         api<Product[]>("/api/admin/products"),
+         api<Category[]>("/api/admin/taxonomy/categories"),
+         api<Collection[]>("/api/admin/taxonomy/collections"),
+         api<MediaItem[]>("/api/admin/media"),
+         api<CmsContent[]>("/api/admin/content"),
++        api<Offer[]>("/api/admin/offers"),
+       ]);
+       setProducts(nextProducts);
+       setCategories(nextCategories);
+       setCollections(nextCollections);
+       setMedia(nextMedia);
+       setContent(nextContent);
++      setOffers(nextOffers);
+     } catch (reason) {
+       setError(reason instanceof Error ? reason.message : "Could not load dashboard data.");
+     } finally {
+@@ -160,7 +184,7 @@ export function AdminDashboard() {
+   }, []);
+ 
+   const publishedCount = products.filter((product) => product.published).length;
+-  const draftCount = products.length - publishedCount;
++  const hiddenCount = products.length - publishedCount;
+   const visibleProducts = useMemo(() => {
+     const query = search.trim().toLocaleLowerCase();
+     return products.filter((product) => {
+@@ -194,7 +218,7 @@ export function AdminDashboard() {
+   }
+ 
+   async function deleteProduct(product: Product) {
+-    if (!window.confirm(`Delete “${product.name}”? This cannot be undone.`)) return;
++    if (!window.confirm(`Delete ${product.name} from the storefront? Its record will be archived to preserve existing references.`)) return;
+     try {
+       await api(`/api/admin/products/${product.id}`, { method: "DELETE" });
+       await loadDashboard();
+@@ -204,6 +228,20 @@ export function AdminDashboard() {
+     }
+   }
+ 
++  async function setProductPublished(product: Product) {
++    try {
++      const draft = productDraftFromProduct(product);
++      await api(`/api/admin/products/${product.id}`, {
++        method: "PUT",
++        body: JSON.stringify(productPayload({ ...draft, published: !product.published })),
++      });
++      await loadDashboard();
++      announce(product.published ? "Product hidden from the storefront." : "Product published on the storefront.");
++    } catch (reason) {
++      setError(reason instanceof Error ? reason.message : "Could not update product visibility.");
++    }
++  }
++
+   async function uploadFiles(files: FileList | null, onUploaded?: (items: MediaItem[]) => void) {
+     if (!files?.length) return;
+     setError("");
+@@ -277,9 +315,10 @@ export function AdminDashboard() {
+     event.preventDefault();
+     if (!editingTaxonomy) return;
+     try {
++      const { editingExisting: _editingExisting, ...draft } = editingTaxonomy;
+       const payload = taxonomyKind === "collections"
+-        ? { ...editingTaxonomy, categories: editingTaxonomy.categories ?? [] }
+-        : editingTaxonomy;
++        ? { ...draft, categories: editingTaxonomy.categories ?? [] }
++        : { ...draft, displayOrder: draft.displayOrder ?? categories.length };
+       await api(`/api/admin/taxonomy/${taxonomyKind}`, { method: "POST", body: JSON.stringify(payload) });
+       setEditingTaxonomy(null);
+       await loadDashboard();
+@@ -289,6 +328,24 @@ export function AdminDashboard() {
+     }
+   }
+ 
++  async function moveCategory(category: Category, direction: -1 | 1) {
++    const ordered = [...categories].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
++    const index = ordered.findIndex((item) => item.slug === category.slug);
++    const target = index + direction;
++    if (index < 0 || target < 0 || target >= ordered.length) return;
++    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
++    try {
++      await Promise.all(ordered.map((item, displayOrder) => api("/api/admin/taxonomy/categories", {
++        method: "POST",
++        body: JSON.stringify({ ...item, displayOrder }),
++      })));
++      await loadDashboard();
++      announce("Category order saved.");
++    } catch (reason) {
++      setError(reason instanceof Error ? reason.message : "Could not reorder categories.");
++    }
++  }
++
+   async function deleteTaxonomy(item: TaxonomyDraft) {
+     if (!window.confirm(`Delete “${item.name}”?`)) return;
+     try {
+@@ -316,6 +373,39 @@ export function AdminDashboard() {
+     }
+   }
+ 
++  async function saveOffer(event: FormEvent<HTMLFormElement>, offer: OfferDraft) {
++    event.preventDefault();
++    try {
++      const payload = {
++        ...offer,
++        startsAt: new Date(offer.startsAt).toISOString(),
++        endsAt: new Date(offer.endsAt).toISOString(),
++      };
++      await api("/api/admin/offers", {
++        method: offer.id ? "PUT" : "POST",
++        body: JSON.stringify(payload),
++      });
++      setEditingOffer(null);
++      await loadDashboard();
++      announce("Offer saved successfully.");
++    } catch (reason) {
++      setError(reason instanceof Error ? reason.message : "Could not save offer.");
++    }
++  }
++
++  async function setOfferEnabled(offer: Offer, enabled: boolean) {
++    try {
++      await api(`/api/admin/offers/${offer.id}`, {
++        method: "PATCH",
++        body: JSON.stringify({ enabled }),
++      });
++      await loadDashboard();
++      announce(enabled ? "Offer enabled." : "Offer disabled.");
++    } catch (reason) {
++      setError(reason instanceof Error ? reason.message : "Could not update offer.");
++    }
++  }
++
+   async function signOut() {
+     const { error: signOutError } = await getBrowserSupabaseClient().auth.signOut();
+     if (signOutError) {
+@@ -327,14 +417,17 @@ export function AdminDashboard() {
+ 
+   const buttonClass = "border border-sand px-4 py-2 text-sm text-espresso transition-colors hover:bg-sand";
+   const contentRow = content.find((item) => item.key === editingContentKey);
++  const taxonomyItems = taxonomyKind === "categories"
++    ? [...categories].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
++    : collections;
+ 
+   return (
+     <main id="main" className="min-h-[70vh] bg-cream">
+       <div className="border-b border-sand bg-paper">
+         <div className="container-page flex flex-wrap items-center justify-between gap-4 py-6">
+           <div>
+-            <p className="text-sm text-leather">HY Handmade Leather</p>
+-            <h1 className="mt-1 font-display text-3xl text-espresso">Content dashboard</h1>
++            <p className="text-sm text-leather">HY Handmade Leather Products</p>
++            <h1 className="mt-1 font-display text-3xl text-espresso">Admin dashboard</h1>
+           </div>
+           <div className="flex items-center gap-3">
+             <a href="/" className={buttonClass}>View store</a>
+@@ -354,7 +447,7 @@ export function AdminDashboard() {
+                 <button
+                   type="button"
+                   aria-current={tab === item.id ? "page" : undefined}
+-                  onClick={() => { setTab(item.id); setEditingProduct(null); setEditingTaxonomy(null); }}
++                  onClick={() => { setTab(item.id); setEditingProduct(null); setEditingTaxonomy(null); setEditingOffer(null); }}
+                   className={`border-b-2 px-4 py-3 text-sm transition-colors ${tab === item.id ? "border-leather text-leather" : "border-transparent text-ink/65 hover:text-espresso"}`}
+                 >
+                   {item.label}
+@@ -371,18 +464,18 @@ export function AdminDashboard() {
+             <div className="grid gap-4 sm:grid-cols-3">
+               <StatCard label="Total products" value={products.length} />
+               <StatCard label="Published" value={publishedCount} />
+-              <StatCard label="Drafts" value={draftCount} />
++              <StatCard label="Hidden" value={hiddenCount} />
+             </div>
+             <div className="mt-8 grid gap-6 lg:grid-cols-2">
+               <div className="card p-6">
+                 <h2 className="font-display text-xl">Your catalog</h2>
+-                <p className="mt-2 text-sm text-ink/70">Products, collection categories, visibility, stock and pricing in one place.</p>
++                <p className="mt-2 text-sm text-ink/70">Search the catalog, update product details and photos, and manage storefront visibility.</p>
+                 <button type="button" className="btn btn-primary mt-5" onClick={() => { setTab("products"); setEditingProduct(blankProduct(categories[0]?.slug)); }}>Add a product</button>
+               </div>
+               <div className="card p-6">
+-                <h2 className="font-display text-xl">Website content</h2>
+-                <p className="mt-2 text-sm text-ink/70">Update the homepage, story, announcement and store contact details.</p>
+-                <button type="button" className="btn btn-secondary mt-5" onClick={() => setTab("content")}>Edit website content</button>
++                <h2 className="font-display text-xl">Media library</h2>
++                <p className="mt-2 text-sm text-ink/70">Upload and manage product photos stored in Supabase.</p>
++                <button type="button" className="btn btn-secondary mt-5" onClick={() => setTab("media")}>Open media library</button>
+               </div>
+             </div>
+           </section>
+@@ -398,10 +491,13 @@ export function AdminDashboard() {
+                   <input value={search} onChange={(event) => setSearch(event.target.value)} className="field !w-64 !pl-9" placeholder="Search products" />
+                 </label>
+                 <select className="field !w-auto" value={productFilter} onChange={(event) => setProductFilter(event.target.value as typeof productFilter)} aria-label="Filter by visibility">
+-                  <option value="all">All products</option><option value="published">Published</option><option value="draft">Drafts</option>
++                  <option value="all">All products</option><option value="published">Published</option><option value="hidden">Hidden</option>
+                 </select>
+               </div>
+-              <button type="button" className="btn btn-primary" onClick={() => setEditingProduct(blankProduct(categories[0]?.slug))}><Plus className="h-4 w-4" />Add product</button>
++              <div className="flex gap-2">
++                <button type="button" className={buttonClass} onClick={() => setTab("media")}>Media library</button>
++                <button type="button" className="btn btn-primary" onClick={() => setEditingProduct(blankProduct(categories[0]?.slug))}><Plus className="h-4 w-4" />Add product</button>
++              </div>
+             </div>
+ 
+             {editingProduct ? (
+@@ -417,20 +513,19 @@ export function AdminDashboard() {
+             ) : null}
+ 
+             <div className="overflow-x-auto border border-sand bg-paper">
+-              <table className="w-full min-w-[720px] text-left text-sm">
+-                <thead className="border-b border-sand bg-cream text-ink/65"><tr><th className="p-4">Product</th><th className="p-4">Category</th><th className="p-4">Price</th><th className="p-4">Stock</th><th className="p-4">Status</th><th className="p-4">Actions</th></tr></thead>
++              <table className="w-full min-w-[760px] text-left text-sm">
++                <thead className="border-b border-sand bg-cream text-ink/65"><tr><th className="p-4">Product</th><th className="p-4">Category</th><th className="p-4">Price</th><th className="p-4">Status</th><th className="p-4">Actions</th></tr></thead>
+                 <tbody>
+                   {visibleProducts.map((product) => (
+                     <tr key={product.id} className="border-b border-sand/70 last:border-0">
+-                      <td className="p-4"><span className="block font-medium text-espresso">{product.name}</span><span className="text-xs text-ink/55">{product.sku}</span></td>
++                      <td className="p-4"><div className="flex items-center gap-3">{product.images[0] ? <img src={product.images[0]} alt="" className="h-14 w-12 rounded object-cover" /> : <div className="flex h-14 w-12 items-center justify-center rounded bg-sand text-espresso" aria-label="No product photo">—</div>}<div><span className="block font-medium text-espresso">{product.name}</span><span className="text-xs text-ink/55">{product.sku}</span></div></div></td>
+                       <td className="p-4">{categories.find((category) => category.slug === product.category)?.name ?? product.category}</td>
+                       <td className="p-4">EGP {product.price.toLocaleString()}</td>
+-                      <td className="p-4">{product.stock}</td>
+-                      <td className="p-4"><span className={product.published ? "text-leather" : "text-ink/55"}>{product.published ? "Published" : "Draft"}</span></td>
+-                      <td className="p-4"><div className="flex gap-2"><button type="button" className={buttonClass} onClick={() => setEditingProduct(productDraftFromProduct(product))}>Edit</button><button type="button" aria-label={`Delete ${product.name}`} className={`${buttonClass} text-red-800`} onClick={() => void deleteProduct(product)}><Trash2 className="h-4 w-4" /></button></div></td>
++                      <td className="p-4"><span className={product.published ? "text-leather" : "text-ink/55"}>{product.published ? "Published" : "Hidden"}</span></td>
++                      <td className="p-4"><div className="flex gap-2"><button type="button" className={buttonClass} onClick={() => setEditingProduct(productDraftFromProduct(product))}>Edit</button><button type="button" className={buttonClass} onClick={() => void setProductPublished(product)} aria-label={product.published ? `Hide ${product.name}` : `Publish ${product.name}`} title={product.published ? "Hide product" : "Publish product"}>{product.published ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button><button type="button" aria-label={`Delete ${product.name}`} className={`${buttonClass} text-red-800`} onClick={() => void deleteProduct(product)}><Trash2 className="h-4 w-4" /></button></div></td>
+                     </tr>
+                   ))}
+-                  {!visibleProducts.length ? <tr><td colSpan={6} className="p-8 text-center text-ink/60">No products match these filters.</td></tr> : null}
++                  {!visibleProducts.length ? <tr><td colSpan={5} className="p-8 text-center text-ink/60">No products match these filters.</td></tr> : null}
+                 </tbody>
+               </table>
+             </div>
+@@ -445,14 +540,14 @@ export function AdminDashboard() {
+           <section>
+             <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+               <div>
+-                <h2 className="font-display text-2xl">Categories & collections</h2>
++                <h2 className="font-display text-2xl">Categories</h2>
+                 <p className="mt-1 text-sm text-ink/65">Update product grouping, images and storefront visibility.</p>
+               </div>
+               <div className="flex gap-3">
+                 <select aria-label="Taxonomy type" value={taxonomyKind} onChange={(event) => { setTaxonomyKind(event.target.value as typeof taxonomyKind); setEditingTaxonomy(null); }} className="field !w-auto">
+                   <option value="categories">Categories</option><option value="collections">Collections</option>
+                 </select>
+-                <button type="button" className="btn btn-primary" onClick={() => setEditingTaxonomy({ slug: "", name: "", description: "", image: "", published: true, ...(taxonomyKind === "collections" ? { categories: [] } : {}) })}><Plus className="h-4 w-4" />Add</button>
++                <button type="button" className="btn btn-primary" onClick={() => setEditingTaxonomy({ slug: "", name: "", description: "", image: "", published: true, displayOrder: categories.length, ...(taxonomyKind === "collections" ? { categories: [] } : {}) })}><Plus className="h-4 w-4" />Add</button>
+               </div>
+             </div>
+             {editingTaxonomy ? (
+@@ -466,7 +561,7 @@ export function AdminDashboard() {
+               />
+             ) : null}
+             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+-              {(taxonomyKind === "categories" ? categories : collections).map((item) => (
++              {taxonomyItems.map((item, itemIndex) => (
+                 <article key={item.slug} className="card p-5">
+                   <div className="flex items-start justify-between gap-4">
+                     <div><h3 className="font-display text-xl">{item.name}</h3><p className="mt-1 text-xs text-ink/55">/{item.slug}</p></div>
+@@ -475,13 +570,14 @@ export function AdminDashboard() {
+                   <p className="mt-3 line-clamp-2 text-sm text-ink/70">{item.description}</p>
+                   <div className="mt-4 flex gap-2">
+                     <button type="button" className={buttonClass} onClick={() => setEditingTaxonomy({
+-                      slug: item.slug, name: item.name, description: item.description, image: item.image,
++                      slug: item.slug, name: item.name, description: item.description, image: item.image, displayOrder: taxonomyKind === "categories" ? (item as Category).displayOrder : undefined, editingExisting: true,
+                       published: item.published !== false,
+                       ...(taxonomyKind === "collections" ? { categories: (item as Collection).categories } : {}),
+                     })}>Edit</button>
+                     <button type="button" className={`${buttonClass} text-red-800`} onClick={() => void deleteTaxonomy({
+-                      slug: item.slug, name: item.name, description: item.description, image: item.image, published: true,
++                      slug: item.slug, name: item.name, description: item.description, image: item.image, published: true, displayOrder: taxonomyKind === "categories" ? (item as Category).displayOrder : undefined,
+                     })}>Delete</button>
++                    {taxonomyKind === "categories" ? <><button type="button" className={buttonClass} disabled={itemIndex === 0} aria-label={`Move ${item.name} up`} onClick={() => void moveCategory(item as Category, -1)}>Move up</button><button type="button" className={buttonClass} disabled={itemIndex === taxonomyItems.length - 1} aria-label={`Move ${item.name} down`} onClick={() => void moveCategory(item as Category, 1)}>Move down</button></> : null}
+                   </div>
+                 </article>
+               ))}
+@@ -504,6 +600,34 @@ export function AdminDashboard() {
+             onSave={saveContent}
+           />
+         ) : null}
++
++        {!loading && tab === "offers" ? (
++          <section aria-label="Offers">
++            <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
++              <div><h2 className="font-display text-2xl">Offers</h2><p className="mt-1 text-sm text-ink/65">Schedule percentage or fixed EGP discounts for selected products.</p></div>
++              <button type="button" className="btn btn-primary" onClick={() => setEditingOffer(blankOffer())}><Plus className="h-4 w-4" />Create offer</button>
++            </div>
++            {editingOffer ? <OfferEditor offer={editingOffer} products={products} onChange={setEditingOffer} onSave={saveOffer} onCancel={() => setEditingOffer(null)} /> : null}
++            <div className="overflow-x-auto border border-sand bg-paper">
++              <table className="w-full min-w-[780px] text-left text-sm">
++                <thead className="border-b border-sand bg-cream text-ink/65"><tr><th className="p-4">Offer</th><th className="p-4">Discount</th><th className="p-4">Products</th><th className="p-4">Schedule</th><th className="p-4">Status</th><th className="p-4">Actions</th></tr></thead>
++                <tbody>{offers.map((offer) => {
++                  const now = Date.now();
++                  const status = !offer.enabled ? "Disabled" : now < new Date(offer.startsAt).getTime() ? "Scheduled" : now >= new Date(offer.endsAt).getTime() ? "Expired" : "Active";
++                  const productNames = offer.productIds.map((id) => products.find((product) => product.id === id)?.name ?? "Deleted product");
++                  return <tr key={offer.id} className="border-b border-sand/70 last:border-0">
++                    <td className="p-4 font-medium text-espresso">{offer.name}</td>
++                    <td className="p-4">{offer.discountType === "percentage" ? `${offer.discountValue}%` : `EGP ${offer.discountValue.toLocaleString()}`}</td>
++                    <td className="max-w-56 p-4">{productNames.join(", ")}</td>
++                    <td className="p-4">{new Date(offer.startsAt).toLocaleString()}<br /><span className="text-xs text-ink/55">to {new Date(offer.endsAt).toLocaleString()}</span></td>
++                    <td className="p-4"><span className={status === "Active" ? "text-leather" : "text-ink/55"}>{status}</span></td>
++                    <td className="p-4"><div className="flex gap-2"><button type="button" className={buttonClass} onClick={() => setEditingOffer({ ...offer, startsAt: localDateTime(offer.startsAt), endsAt: localDateTime(offer.endsAt), productIds: [...offer.productIds] })}>Edit</button>{offer.enabled ? <button type="button" className={buttonClass} onClick={() => void setOfferEnabled(offer, false)}>Disable</button> : <button type="button" className={buttonClass} onClick={() => void setOfferEnabled(offer, true)}>Enable</button>}</div></td>
++                  </tr>;
++                })}{!offers.length ? <tr><td colSpan={6} className="p-8 text-center text-ink/60">No offers yet. Create an offer to schedule a discount.</td></tr> : null}</tbody>
++              </table>
++            </div>
++          </section>
++        ) : null}
+       </div>
+     </main>
+   );
+@@ -565,7 +689,7 @@ function ProductEditor({
+       <div className="mb-5 flex items-center justify-between gap-4"><h2 className="font-display text-2xl">{product.id ? "Edit product" : "New product"}</h2><button type="button" onClick={onCancel} aria-label="Close product editor"><X className="h-5 w-5" /></button></div>
+       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+         <Field label="Product name"><input className={field} required value={product.name} onChange={(e) => update("name", e.target.value)} /></Field>
+-        <Field label="URL slug"><input className={field} required pattern="[a-z0-9-]+" value={product.slug} onChange={(e) => update("slug", e.target.value)} /></Field>
++        <Field label="URL slug"><input className={field} required pattern="[a-z0-9-]+" readOnly={Boolean(product.id)} value={product.slug} onChange={(e) => update("slug", e.target.value)} />{product.id ? <span className="mt-1 block text-xs text-ink/55">Existing product URLs are kept unchanged.</span> : null}</Field>
+         <Field label="SKU"><input className={field} required value={product.sku} onChange={(e) => update("sku", e.target.value)} /></Field>
+         <Field label="Category"><select className={field} value={product.category} onChange={(e) => update("category", e.target.value as Product["category"])}>{categories.map((category) => <option key={category.slug} value={category.slug}>{category.name}</option>)}</select></Field>
+         <Field label="Price (EGP)"><input className={field} type="number" min="0" step="0.01" required value={product.price} onChange={(e) => update("price", Number(e.target.value))} /></Field>
+@@ -575,10 +699,31 @@ function ProductEditor({
+         <Field label="Description"><textarea className={`${field} min-h-24`} required value={product.description} onChange={(e) => update("description", e.target.value)} /></Field>
+       </div>
+       <div className="mt-4 grid gap-4 sm:grid-cols-2">
+-        <Field label="Images (one URL per line; first is the main image)"><textarea className={`${field} min-h-28`} value={imagesText} onChange={(e) => setImagesText(e.target.value)} /><div className="mt-2 flex flex-wrap gap-3">{media.filter((item) => item.media_type === "image").map((item) => <button key={item.id} type="button" title={`Add ${item.file_name}`} className="border border-sand p-1" onClick={() => setImagesText((value) => [...value.split("\n").filter(Boolean), item.public_url].join("\n"))}><img src={item.public_url} alt="" className="h-12 w-12 object-cover" /></button>)}</div></Field>
++        <div>
++          <span className="field-label">Product photos</span>
++          <p className="mb-2 text-xs text-ink/60">Choose a cover, replace or remove photos, and add alternate views. The cover appears first in the storefront gallery.</p>
++          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
++            {imagesText.split("\n").map((url) => url.trim()).filter(Boolean).map((url, index, urls) => (
++              <article key={`${url}-${index}`} className="overflow-hidden border border-sand bg-cream">
++                <img src={url} alt={`${product.name} photo ${index + 1}`} className="aspect-[4/5] w-full object-cover" />
++                <div className="space-y-2 p-2">
++                  <p className="truncate text-xs" title={url}>{index === 0 ? "Cover photo" : `Photo ${index + 1}`}</p>
++                  <div className="flex flex-wrap gap-2">
++                    {index > 0 ? <button type="button" className="text-xs underline" onClick={() => setImagesText([url, ...urls.filter((_, photoIndex) => photoIndex !== index)].join("\n"))}>Make cover</button> : null}
++                    <label className="cursor-pointer text-xs underline">Replace<input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={(event) => { const files = event.currentTarget.files; void onUpload(files, (items) => { const replacement = items.find((item) => item.media_type === "image")?.public_url; if (replacement) setImagesText((current) => current.split("\n").map((photo, photoIndex) => photoIndex === index ? replacement : photo).join("\n")); }); event.currentTarget.value = ""; }} /></label>
++                    <button type="button" className="text-xs text-red-800 underline" onClick={() => setImagesText(urls.filter((_, photoIndex) => photoIndex !== index).join("\n"))}>Remove</button>
++                  </div>
++                </div>
++              </article>
++            ))}
++          </div>
++          {!imagesText.trim() ? <p className="border border-dashed border-sand p-5 text-center text-sm text-ink/60">No product photos yet.</p> : null}
++          <Field label="Photo URLs (one per line; first is the cover)"><textarea className={`${field} mt-2 min-h-24`} value={imagesText} onChange={(e) => setImagesText(e.target.value)} /></Field>
++          <div className="mt-3 flex flex-wrap gap-2">{media.filter((item) => item.media_type === "image").map((item) => <button key={item.id} type="button" title={`Add ${item.file_name}`} className="border border-sand p-1" onClick={() => setImagesText((value) => [...value.split("\n").filter(Boolean), item.public_url].join("\n"))}><img src={item.public_url} alt={`Add ${item.file_name}`} className="h-12 w-12 object-cover" /></button>)}</div>
++        </div>
+         <Field label="Product videos (one URL per line)"><textarea className={`${field} min-h-28`} value={videosText} onChange={(e) => setVideosText(e.target.value)} />{media.filter((item) => item.media_type === "video").map((item) => <button key={item.id} type="button" className="mr-2 mt-2 text-xs underline" onClick={() => setVideosText((value) => [...value.split("\n").filter(Boolean), item.public_url].join("\n"))}>{item.file_name}</button>)}</Field>
+       </div>
+-      <div className="mt-4"><label className="field-label">Upload and optimize images or add videos</label><input className="field" type="file" accept="image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm,video/quicktime" multiple onChange={(e) => { void onUpload(e.target.files, appendUploaded); e.currentTarget.value = ""; }} /></div>
++      <div className="mt-4"><label className="field-label">Upload and optimize product photos</label><input className="field" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple onChange={(e) => { void onUpload(e.target.files, appendUploaded); e.currentTarget.value = ""; }} /></div>
+       <div className="mt-4 grid gap-4 sm:grid-cols-3">
+         <Field label="Colors (one Name|#HEX per line)"><textarea className={`${field} min-h-24`} value={colorsText} onChange={(e) => setColorsText(e.target.value)} /></Field>
+         <Field label="Sizes (one per line)"><textarea className={`${field} min-h-24`} value={sizesText} onChange={(e) => setSizesText(e.target.value)} /></Field>
+@@ -595,6 +740,45 @@ function ProductEditor({
+   );
+ }
+ 
++function OfferEditor({ offer, products, onChange, onSave, onCancel }: {
++  offer: OfferDraft;
++  products: Product[];
++  onChange: (offer: OfferDraft) => void;
++  onSave: (event: FormEvent<HTMLFormElement>, offer: OfferDraft) => void;
++  onCancel: () => void;
++}) {
++  const field = "field";
++  function toggleProduct(productId: string) {
++    const productIds = offer.productIds.includes(productId)
++      ? offer.productIds.filter((id) => id !== productId)
++      : [...offer.productIds, productId];
++    onChange({ ...offer, productIds });
++  }
++
++  return (
++    <form className="mb-6 border border-sand bg-paper p-5 sm:p-7" onSubmit={(event) => onSave(event, offer)}>
++      <div className="mb-5 flex items-center justify-between gap-4"><h3 className="font-display text-xl">{offer.id ? "Edit offer" : "New offer"}</h3><button type="button" onClick={onCancel} aria-label="Close offer editor"><X className="h-5 w-5" /></button></div>
++      <div className="grid gap-4 sm:grid-cols-2">
++        <Field label="Offer name"><input className={field} required maxLength={120} value={offer.name} onChange={(event) => onChange({ ...offer, name: event.target.value })} /></Field>
++        <Field label="Discount type"><select className={field} value={offer.discountType} onChange={(event) => onChange({ ...offer, discountType: event.target.value as Offer["discountType"] })}><option value="percentage">Percentage</option><option value="fixed">Fixed amount (EGP)</option></select></Field>
++        <Field label={offer.discountType === "percentage" ? "Discount (%)" : "Discount (EGP)"}><input className={field} type="number" min="0.01" max={offer.discountType === "percentage" ? 100 : undefined} step="0.01" required value={offer.discountValue} onChange={(event) => onChange({ ...offer, discountValue: Number(event.target.value) })} /></Field>
++        <Field label="Start date and time"><input className={field} type="datetime-local" required value={offer.startsAt} onChange={(event) => onChange({ ...offer, startsAt: event.target.value })} /></Field>
++        <Field label="End date and time"><input className={field} type="datetime-local" required value={offer.endsAt} onChange={(event) => onChange({ ...offer, endsAt: event.target.value })} /></Field>
++        <div className="sm:col-span-2">
++          <span className="field-label">Selected products</span>
++          <div className="max-h-64 overflow-y-auto border border-sand bg-cream p-3">
++            {products.map((product) => <label key={product.id} className="flex items-center gap-3 border-b border-sand/70 py-2 last:border-0"><input type="checkbox" checked={offer.productIds.includes(product.id)} onChange={() => toggleProduct(product.id)} /><span className="flex-1">{product.name}</span><span className="text-xs text-ink/55">EGP {product.price.toLocaleString()}{product.published ? " · Published" : " · Hidden"}</span></label>)}
++            {!products.length ? <p className="py-3 text-sm text-ink/60">No products are available.</p> : null}
++          </div>
++          <p className="mt-1 text-xs text-ink/55">{offer.productIds.length} product{offer.productIds.length === 1 ? "" : "s"} selected. Offers for the same product cannot overlap.</p>
++        </div>
++      </div>
++      <div className="mt-4"><CheckField label="Offer enabled" checked={offer.enabled} onChange={(enabled) => onChange({ ...offer, enabled })} /></div>
++      <div className="mt-6 flex gap-3"><button className="btn btn-primary" type="submit" disabled={!offer.productIds.length}><Check className="h-4 w-4" />Save offer</button><button className="btn btn-secondary" type="button" onClick={onCancel}>Cancel</button></div>
++    </form>
++  );
++}
++
+ function MediaLibrary({ media, onUpload, onDelete }: {
+   media: MediaItem[];
+   onUpload: (files: FileList | null) => Promise<void>;
+@@ -633,7 +817,7 @@ function TaxonomyEditor({
+     <form onSubmit={onSave} className="mb-6 border border-sand bg-paper p-5">
+       <div className="grid gap-4 sm:grid-cols-2">
+         <Field label="Name"><input className="field" required value={item.name} onChange={(e) => onChange({ ...item, name: e.target.value })} /></Field>
+-        <Field label="Slug"><input className="field" required pattern="[a-z0-9-]+" value={item.slug} onChange={(e) => onChange({ ...item, slug: e.target.value })} /></Field>
++        <Field label="Slug"><input className="field" required pattern="[a-z0-9-]+" readOnly={Boolean(item.editingExisting)} value={item.slug} onChange={(e) => onChange({ ...item, slug: e.target.value })} />{item.editingExisting ? <span className="mt-1 block text-xs text-ink/55">Existing storefront links stay unchanged.</span> : null}</Field>
+         <Field label="Description"><textarea className="field min-h-24" value={item.description} onChange={(e) => onChange({ ...item, description: e.target.value })} /></Field>
+         <Field label="Image URL"><input className="field" required value={item.image} onChange={(e) => onChange({ ...item, image: e.target.value })} /></Field>
+         {kind === "collections" ? <Field label="Product categories in this collection"><select multiple className="field min-h-36" value={item.categories ?? []} onChange={(e) => onChange({ ...item, categories: Array.from(e.target.selectedOptions, (option) => option.value) })}>{categories.map((category) => <option key={category.slug} value={category.slug}>{category.name}</option>)}</select></Field> : null}
+@@ -681,6 +865,7 @@ const contentFields: Record<SiteContentKey, { key: string; label: string; multil
+     { key: "instagram", label: "Instagram URL" },
+     { key: "instagramHandle", label: "Instagram handle" },
+     { key: "facebook", label: "Facebook URL" },
++    { key: "tiktok", label: "TikTok URL" },
+     { key: "flatShippingRate", label: "Flat shipping (EGP)", number: true },
+     { key: "freeShippingThreshold", label: "Free shipping threshold (EGP)", number: true },
+   ],
+diff --git a/src/components/admin/AdminLogin.tsx b/src/components/admin/AdminLogin.tsx
+index c3a19cf..1f68052 100644
+--- a/src/components/admin/AdminLogin.tsx
++++ b/src/components/admin/AdminLogin.tsx
+@@ -40,17 +40,17 @@ export function AdminLogin() {
+     <main id="main" className="container-page flex min-h-[70vh] items-center justify-center py-12">
+       <section className="w-full max-w-md border border-sand bg-paper p-6 sm:p-9">
+         <Link href="/" aria-label="Return to storefront"><Logo /></Link>
+-        <p className="mt-8 text-sm text-leather">Owner access</p>
+-        <h1 className="mt-2 font-display text-3xl text-espresso">Sign in to your dashboard</h1>
++        <p className="mt-8 text-sm text-leather">Administrator access</p>
++        <h1 className="mt-2 font-display text-3xl text-espresso">Sign in to the admin dashboard</h1>
+         {!configured ? (
+           <div className="mt-6 border border-sand bg-cream p-4 text-sm leading-relaxed text-espresso">
+-            <strong>Backend setup required.</strong> Add the Supabase project URL and publishable key, set
+-            {" "}CMS_ADMIN_EMAIL, run the migration in <code>supabase/migrations</code>, and allow this callback URL in Supabase Auth.
++            <strong>Backend setup required.</strong> Add the Supabase project URL and publishable key, run the migrations in
++            {" "}<code>supabase/migrations</code>, and allow this callback URL in Supabase Auth. An administrator role must be assigned to your account separately.
+           </div>
+         ) : null}
+         <form className="mt-7 space-y-4" onSubmit={sendSignInLink}>
+           <label className="block">
+-            <span className="field-label">Owner email</span>
++            <span className="field-label">Account email</span>
+             <input
+               className="field"
+               type="email"
+diff --git a/src/components/cart/CartPageContent.tsx b/src/components/cart/CartPageContent.tsx
+index 3815237..f605b3e 100644
+--- a/src/components/cart/CartPageContent.tsx
++++ b/src/components/cart/CartPageContent.tsx
+@@ -40,7 +40,7 @@ export function CartPageContent({
+                 <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:justify-between sm:gap-6">
+                   <div><Link href={`/products/${product.slug}`} className="font-display text-xl hover:text-leather">{product.name}</Link>
+                     <p className="mt-1 text-sm text-ink/60">{item.color}{item.size && item.size !== "One size" ? ` · ${item.size}` : ""}</p>
+-                    <p className="mt-2 text-sm text-espresso">{formatPrice(unitPrice)} each</p>
++                    <p className="mt-2 flex items-baseline gap-2 text-sm text-espresso">{formatPrice(unitPrice)} each{product.discountPrice !== undefined ? <s className="text-xs text-ink/50">{formatPrice(product.price)} each</s> : null}</p>
+                   </div>
+                   <div className="mt-4 flex items-center justify-between gap-4 sm:mt-0 sm:flex-col sm:items-end">
+                     <div className="flex items-center border border-sand">
+@@ -48,7 +48,7 @@ export function CartPageContent({
+                       <span className="w-8 text-center" aria-live="polite">{item.quantity}</span>
+                       <button type="button" aria-label={`Increase ${product.name} quantity`} disabled={items.filter((cartItem) => cartItem.productId === item.productId).reduce((sum, cartItem) => sum + cartItem.quantity, 0) >= product.stock} onClick={() => updateQuantity(item.productId, item.color, item.size, item.quantity + 1)} className="h-9 w-9"><Plus className="mx-auto h-4 w-4" /></button>
+                     </div>
+-                    <div className="flex items-center gap-3"><span className="font-medium">{formatPrice(unitPrice * item.quantity)}</span>
++                    <div className="flex items-center gap-3">{product.discountPrice !== undefined ? <s className="text-sm text-ink/50">{formatPrice(product.price * item.quantity)}</s> : null}<span className="font-medium">{formatPrice(unitPrice * item.quantity)}</span>
+                       <button type="button" aria-label={`Remove ${product.name} from cart`} onClick={() => removeItem(item.productId, item.color, item.size)} className="p-2 text-ink/60 hover:text-leather"><Trash2 className="h-4 w-4" /></button>
+                     </div>
+                   </div>
+diff --git a/src/components/cart/CheckoutForm.tsx b/src/components/cart/CheckoutForm.tsx
+index 8d13006..47093fd 100644
+--- a/src/components/cart/CheckoutForm.tsx
++++ b/src/components/cart/CheckoutForm.tsx
+@@ -88,7 +88,7 @@ export function CheckoutForm({
+           <h2 className="font-display text-2xl">Order summary</h2>
+           <ul className="mt-5 space-y-3 border-b border-sand pb-5 text-sm">
+             {lines.map(({ item, product }) => <li key={`${item.productId}-${item.color}-${item.size}`} className="flex justify-between gap-4">
+-              <span>{product.name} · {item.color} × {item.quantity}</span><span className="shrink-0">{formatPrice((product.discountPrice ?? product.price) * item.quantity)}</span>
++              <span>{product.name} · {item.color} × {item.quantity}</span><span className="flex shrink-0 items-center gap-2">{product.discountPrice !== undefined ? <s className="text-ink/50">{formatPrice(product.price * item.quantity)}</s> : null}{formatPrice((product.discountPrice ?? product.price) * item.quantity)}</span>
+             </li>)}
+           </ul>
+           <div className="mt-5 space-y-3 text-sm">
+diff --git a/src/components/home/Hero.tsx b/src/components/home/Hero.tsx
+index a820b60..3032210 100644
+--- a/src/components/home/Hero.tsx
++++ b/src/components/home/Hero.tsx
+@@ -2,6 +2,7 @@ import Link from "next/link";
+ import { Button } from "@/components/shared/Button";
+ import { Container } from "@/components/shared/Container";
+ import { SmartImage } from "@/components/shared/SmartImage";
++import { OfferRefresh } from "@/components/products/OfferRefresh";
+ import { formatPrice } from "@/utils/format";
+ import type { Product } from "@/types";
+ import type { defaultSiteContent } from "@/data/siteContent";
+@@ -15,6 +16,7 @@ export function Hero({
+ }) {
+   return (
+     <section className="hero-ambient border-b border-sand">
++      <OfferRefresh products={[product]} />
+       <Container className="grid items-center gap-12 py-12 sm:py-16 lg:grid-cols-12 lg:gap-10 lg:py-20">
+         <div className="hero-rise lg:col-span-6 xl:col-span-5">
+           <h1 className="text-display-xl">{content.heroTitle}</h1>
+@@ -64,7 +66,7 @@ export function Hero({
+             <span className="block text-sm text-leather">Featured</span>
+             <span className="mt-0.5 block font-display text-xl text-espresso">{product.name}</span>
+             <span className="mt-0.5 block text-sm text-ink/70">
+-              {product.leatherType}, {formatPrice(product.discountPrice ?? product.price)}
++              {product.leatherType}, {product.discountPrice !== undefined ? <><s className="mr-2 text-ink/50">{formatPrice(product.price)}</s>{formatPrice(product.discountPrice)}</> : formatPrice(product.price)}
+             </span>
+           </Link>
+         </div>
+diff --git a/src/components/home/ProductShelf.tsx b/src/components/home/ProductShelf.tsx
+index 2ab3b60..7841d73 100644
+--- a/src/components/home/ProductShelf.tsx
++++ b/src/components/home/ProductShelf.tsx
+@@ -1,6 +1,7 @@
+ import { Container } from "@/components/shared/Container";
+ import { SectionHeading } from "@/components/shared/SectionHeading";
+ import { ProductGrid } from "@/components/products/ProductGrid";
++import { OfferRefresh } from "@/components/products/OfferRefresh";
+ import { cn } from "@/lib/utils";
+ import type { Product } from "@/types";
+ 
+@@ -19,6 +20,7 @@ export function ProductShelf({ title, intro, products, href, hrefLabel, tinted,
+   return (
+     <section className={cn("section-y", tinted && "bg-paper", spotlight && "ambient-spotlight")}>
+       <Container>
++        <OfferRefresh products={products} />
+         <SectionHeading title={title} intro={intro} href={href} hrefLabel={hrefLabel} />
+         <ProductGrid products={products} />
+       </Container>
+diff --git a/src/components/products/OfferRefresh.tsx b/src/components/products/OfferRefresh.tsx
+new file mode 100644
+index 0000000..2cbe529
+--- /dev/null
++++ b/src/components/products/OfferRefresh.tsx
+@@ -0,0 +1,9 @@
++"use client";
++
++import type { Product } from "@/types";
++import { useOfferRefresh } from "@/hooks/useOfferRefresh";
++
++export function OfferRefresh({ products }: { products: Product[] }) {
++  useOfferRefresh(products);
++  return null;
++}
+diff --git a/src/components/products/ProductCard.tsx b/src/components/products/ProductCard.tsx
+index 7fd2848..99e4f27 100644
+--- a/src/components/products/ProductCard.tsx
++++ b/src/components/products/ProductCard.tsx
+@@ -8,7 +8,7 @@ import { QuickAddButton } from "./QuickAddButton";
+ 
+ function badgeFor(product: Product): string | null {
+   if (product.stock <= 0) return "Sold out";
+-  if (product.discountPrice) {
++  if (product.discountPrice !== undefined) {
+     return `${Math.round((1 - product.discountPrice / product.price) * 100)}% off`;
+   }
+   if (product.newArrival) return "New";
+@@ -27,7 +27,7 @@ export function ProductCard({ product, priority = false }: { product: Product; p
+           <div className="ambient-image-frame product-image-light relative aspect-[4/5] overflow-hidden bg-sand/50">
+             <SmartImage
+               src={product.images[0]}
+-              alt={`${product.name}, ${product.leatherType} ${getCategoryName(product.category).toLowerCase()}`}
++              alt={`${product.name}, ${product.leatherType} ${(product.categoryName ?? getCategoryName(product.category)).toLowerCase()}`}
+               label={product.name}
+               sizes={sizes}
+               priority={priority}
+@@ -57,12 +57,12 @@ export function ProductCard({ product, priority = false }: { product: Product; p
+       <WishlistButton productId={product.id} productName={product.name} className="absolute right-3 top-3" />
+ 
+       <div className="mt-4">
+-        <p className="text-sm text-leather">{getCategoryName(product.category)}</p>
++        <p className="text-sm text-leather">{product.categoryName ?? getCategoryName(product.category)}</p>
+         <h3 className="mt-1 text-lg leading-snug">
+           <Link href={href} className="hover:text-leather">{product.name}</Link>
+         </h3>
+         <p className="mt-1.5 flex items-baseline gap-2 text-sm">
+-          {product.discountPrice ? (
++          {product.discountPrice !== undefined ? (
+             <>
+               <span className="font-medium text-espresso">{formatPrice(product.discountPrice)}</span>
+               <s className="text-ink/50">{formatPrice(product.price)}</s>
+diff --git a/src/components/products/ProductDetails.tsx b/src/components/products/ProductDetails.tsx
+index 33ad80f..bbd44f3 100644
+--- a/src/components/products/ProductDetails.tsx
++++ b/src/components/products/ProductDetails.tsx
+@@ -7,12 +7,14 @@ import { getCategoryName } from "@/data/categories";
+ import { useCart } from "@/context/CartContext";
+ import { WishlistButton } from "@/components/products/WishlistButton";
+ import { ProductGrid } from "@/components/products/ProductGrid";
++import { useOfferRefresh } from "@/hooks/useOfferRefresh";
+ import { SmartImage } from "@/components/shared/SmartImage";
+ import { Container } from "@/components/shared/Container";
+ import { formatPrice } from "@/utils/format";
+ import type { Product } from "@/types";
+ 
+ export function ProductDetails({ product, related }: { product: Product; related: Product[] }) {
++  useOfferRefresh([product, ...related]);
+   const { addItem, items } = useCart();
+   const [color, setColor] = useState(product.colors[0]?.name ?? "");
+   const [size, setSize] = useState(product.sizes[0] ?? "");
+@@ -39,7 +41,7 @@ export function ProductDetails({ product, related }: { product: Product; related
+           <Link href="/shop" className="hover:text-leather">Shop</Link>
+           <span className="mx-2">/</span>
+           <Link href={`/shop?category=${product.category}`} className="hover:text-leather">
+-            {getCategoryName(product.category)}
++            {product.categoryName ?? getCategoryName(product.category)}
+           </Link>
+           <span className="mx-2">/</span><span>{product.name}</span>
+         </nav>
+@@ -57,11 +59,11 @@ export function ProductDetails({ product, related }: { product: Product; related
+             ))}
+           </div>
+           <div className="lg:sticky lg:top-32 lg:self-start">
+-            <p className="text-sm text-leather">{getCategoryName(product.category)}</p>
++            <p className="text-sm text-leather">{product.categoryName ?? getCategoryName(product.category)}</p>
+             <h1 className="mt-2 text-display-lg">{product.name}</h1>
+             <p className="mt-4 flex items-baseline gap-3 text-lg">
+               <span className="font-medium text-espresso">{formatPrice(product.discountPrice ?? product.price)}</span>
+-              {product.discountPrice ? <s className="text-sm text-ink/50">{formatPrice(product.price)}</s> : null}
++              {product.discountPrice !== undefined ? <s className="text-sm text-ink/50">{formatPrice(product.price)}</s> : null}
+             </p>
+             <p className="mt-6 leading-relaxed text-ink/75">{product.description}</p>
+             <p className="mt-4 text-sm text-ink/65">{product.leatherType}</p>
+diff --git a/src/components/products/ShopCatalog.tsx b/src/components/products/ShopCatalog.tsx
+index ec4763d..b5c8ee3 100644
+--- a/src/components/products/ShopCatalog.tsx
++++ b/src/components/products/ShopCatalog.tsx
+@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
+ import { useRouter } from "next/navigation";
+ import { Container } from "@/components/shared/Container";
+ import { ProductGrid } from "@/components/products/ProductGrid";
++import { useOfferRefresh } from "@/hooks/useOfferRefresh";
+ import type { Category, Collection, Product } from "@/types";
+ 
+ interface ShopCatalogProps {
+@@ -26,6 +27,7 @@ export function ShopCatalog({
+   initialSort,
+ }: ShopCatalogProps) {
+   const router = useRouter();
++  useOfferRefresh(products);
+   const [query, setQuery] = useState(initialQuery);
+   const [category, setCategory] = useState(initialCategory);
+   const [collection, setCollection] = useState(initialCollection);
+diff --git a/src/data/siteContent.ts b/src/data/siteContent.ts
+index 958037e..f6643d0 100644
+--- a/src/data/siteContent.ts
++++ b/src/data/siteContent.ts
+@@ -45,6 +45,7 @@ export const defaultSiteContent = {
+     instagram: "https://www.instagram.com/hy_hand_made_products?utm_source=qr&cplk=dHI1OWI4Zmpubmd0",
+     instagramHandle: "@hy_hand_made_products",
+     facebook: "https://www.facebook.com/share/19ncDKidMe/",
++    tiktok: "https://www.tiktok.com/@hy_handmade_leather?_r=1&_t=ZS-9CI2Uyx0HXY",
+     flatShippingRate: 60,
+     freeShippingThreshold: 2500,
+   },
+diff --git a/src/hooks/useOfferRefresh.ts b/src/hooks/useOfferRefresh.ts
+new file mode 100644
+index 0000000..f5517b5
+--- /dev/null
++++ b/src/hooks/useOfferRefresh.ts
+@@ -0,0 +1,20 @@
++"use client";
++
++import { useEffect } from "react";
++import { useRouter } from "next/navigation";
++import type { Product } from "@/types";
++
++export function useOfferRefresh(products: Product[]) {
++  const router = useRouter();
++
++  useEffect(() => {
++    const now = Date.now();
++    const nextChange = products
++      .map((product) => product.offerRefreshAt ? new Date(product.offerRefreshAt).getTime() : Number.POSITIVE_INFINITY)
++      .filter((time) => Number.isFinite(time) && time > now)
++      .sort((a, b) => a - b)[0];
++    if (!nextChange) return;
++    const timeout = window.setTimeout(() => router.refresh(), Math.min(nextChange - now + 250, 2_147_000_000));
++    return () => window.clearTimeout(timeout);
++  }, [products, router]);
++}
+diff --git a/src/hooks/useStoreProducts.ts b/src/hooks/useStoreProducts.ts
+index a10e5d3..99e1bac 100644
+--- a/src/hooks/useStoreProducts.ts
++++ b/src/hooks/useStoreProducts.ts
+@@ -8,6 +8,18 @@ export function useStoreProducts(productIds: string[]) {
+   const [products, setProducts] = useState<Product[]>([]);
+   const [loading, setLoading] = useState(Boolean(idsKey));
+   const [error, setError] = useState("");
++  const [refreshKey, setRefreshKey] = useState(0);
++
++  useEffect(() => {
++    const now = Date.now();
++    const nextChange = products
++      .map((product) => product.offerRefreshAt ? new Date(product.offerRefreshAt).getTime() : Number.POSITIVE_INFINITY)
++      .filter((time) => Number.isFinite(time) && time > now)
++      .sort((a, b) => a - b)[0];
++    if (!nextChange) return;
++    const timeout = window.setTimeout(() => setRefreshKey((value) => value + 1), Math.min(nextChange - now + 250, 2_147_000_000));
++    return () => window.clearTimeout(timeout);
++  }, [products]);
+ 
+   useEffect(() => {
+     if (!idsKey) {
+@@ -36,7 +48,7 @@ export function useStoreProducts(productIds: string[]) {
+       });
+ 
+     return () => controller.abort();
+-  }, [idsKey]);
++  }, [idsKey, refreshKey]);
+ 
+   return { products, loading, error };
+ }
+diff --git a/src/lib/cms/validation.ts b/src/lib/cms/validation.ts
+index 73ae3d0..7a41661 100644
+--- a/src/lib/cms/validation.ts
++++ b/src/lib/cms/validation.ts
+@@ -42,6 +42,7 @@ export const categoryInputSchema = z.object({
+   name: z.string().trim().min(1).max(120),
+   description: z.string().trim().max(2000),
+   image: storedUrl,
++  displayOrder: z.number().int().min(0).default(0),
+   published: z.boolean(),
+ });
+ 
+@@ -54,6 +55,23 @@ export const collectionInputSchema = z.object({
+   published: z.boolean(),
+ });
+ 
++export const offerInputSchema = z.object({
++  name: z.string().trim().min(1).max(120),
++  discountType: z.enum(["percentage", "fixed"]),
++  discountValue: z.number().finite().positive().max(1000000),
++  startsAt: z.string().datetime(),
++  endsAt: z.string().datetime(),
++  enabled: z.boolean(),
++  productIds: z.array(z.string().min(1).max(100)).min(1).max(200)
++    .refine((ids) => new Set(ids).size === ids.length, "Select each product only once."),
++}).refine((offer) => new Date(offer.endsAt) > new Date(offer.startsAt), {
++  message: "The end time must be after the start time.",
++  path: ["endsAt"],
++}).refine((offer) => offer.discountType !== "percentage" || offer.discountValue <= 100, {
++  message: "Percentage discounts cannot exceed 100%.",
++  path: ["discountValue"],
++});
++
+ const shortText = z.string().trim().min(1).max(5000);
+ const secureUrl = z.string().url().refine((value) => value.startsWith("https://"), "Use a secure HTTPS URL.");
+ 
+@@ -94,6 +112,7 @@ export const contentSchemas = {
+     instagram: secureUrl,
+     instagramHandle: z.string().trim().min(1).max(100),
+     facebook: secureUrl,
++    tiktok: secureUrl,
+     flatShippingRate: z.number().finite().min(0).max(100000),
+     freeShippingThreshold: z.number().finite().min(0).max(1000000),
+   }).strict(),
+@@ -155,5 +174,6 @@ export function productFromRow(row: Record<string, unknown>) {
+     specifications: row.specifications,
+     videoUrls: row.video_urls,
+     createdAt: row.created_at,
++    deletedAt: row.deleted_at ?? null,
+   };
+ }
+diff --git a/src/lib/supabase/admin.ts b/src/lib/supabase/admin.ts
+index 9b35da8..5adae79 100644
+--- a/src/lib/supabase/admin.ts
++++ b/src/lib/supabase/admin.ts
+@@ -1,16 +1,8 @@
+ import { NextResponse } from "next/server";
+-import { getAdminEmail, getSupabaseConfig } from "./config";
++import { getSupabaseConfig } from "./config";
+ import { getServerSupabaseClient } from "./server";
+ 
+ export async function requireAdmin() {
+-  const expectedEmail = getAdminEmail();
+-  if (!expectedEmail) {
+-    return {
+-      client: null,
+-      response: NextResponse.json({ error: "CMS_ADMIN_EMAIL is not configured." }, { status: 503 }),
+-    };
+-  }
+-
+   if (!getSupabaseConfig()) {
+     return {
+       client: null,
+@@ -23,7 +15,15 @@ export async function requireAdmin() {
+   if (error || !user) {
+     return { client: null, response: NextResponse.json({ error: "Authentication required." }, { status: 401 }) };
+   }
+-  if (user.email?.trim().toLowerCase() !== expectedEmail) {
++  const { data: membership, error: membershipError } = await client
++    .from("cms_admin_roles")
++    .select("role")
++    .eq("user_id", user.id)
++    .maybeSingle();
++  if (membershipError) {
++    return { client: null, response: NextResponse.json({ error: "Admin roles are unavailable. Apply the latest Supabase migration." }, { status: 503 }) };
++  }
++  if (membership?.role !== "admin") {
+     return { client: null, response: NextResponse.json({ error: "Administrator access required." }, { status: 403 }) };
+   }
+ 
+diff --git a/src/middleware.ts b/src/middleware.ts
+index b94c85e..e604f8f 100644
+--- a/src/middleware.ts
++++ b/src/middleware.ts
+@@ -1,6 +1,6 @@
+ import { createServerClient } from "@supabase/ssr";
+ import { NextResponse, type NextRequest } from "next/server";
+-import { getAdminEmail, getSupabaseConfig } from "@/lib/supabase/config";
++import { getSupabaseConfig } from "@/lib/supabase/config";
+ 
+ export async function middleware(request: NextRequest) {
+   const { pathname } = request.nextUrl;
+@@ -12,8 +12,7 @@ export async function middleware(request: NextRequest) {
+   if (pathname === "/admin/login" || pathname === "/admin/auth/callback") return forwardRequest();
+ 
+   const config = getSupabaseConfig();
+-  const adminEmail = getAdminEmail();
+-  if (!config || !adminEmail) {
++  if (!config) {
+     const url = request.nextUrl.clone();
+     url.pathname = "/admin/login";
+     url.searchParams.set("setup", "required");
+@@ -33,7 +32,10 @@ export async function middleware(request: NextRequest) {
+   });
+ 
+   const { data: { user } } = await supabase.auth.getUser();
+-  if (!user || user.email?.trim().toLowerCase() !== adminEmail) {
++  const { data: membership, error: membershipError } = user
++    ? await supabase.from("cms_admin_roles").select("role").eq("user_id", user.id).maybeSingle()
++    : { data: null, error: null };
++  if (!user || membershipError || membership?.role !== "admin") {
+     const url = request.nextUrl.clone();
+     url.pathname = "/admin/login";
+     url.search = "";
+diff --git a/src/services/productService.ts b/src/services/productService.ts
+index 184f2ca..522a876 100644
+--- a/src/services/productService.ts
++++ b/src/services/productService.ts
+@@ -24,18 +24,21 @@ interface ProductRow {
+   specifications: Product["specifications"];
+   video_urls: string[];
+   created_at: string;
++  deleted_at?: string | null;
+ }
+ 
+-function mapProduct(row: ProductRow): Product {
++function mapProduct(row: ProductRow, effectiveDiscountPrice?: number, categoryName?: string, offerRefreshAt?: string): Product {
+   return {
+     id: row.id,
+     name: row.name,
+     slug: row.slug,
+     category: row.category,
++    ...(categoryName ? { categoryName } : {}),
++    ...(offerRefreshAt ? { offerRefreshAt } : {}),
+     description: row.description,
+     leatherType: row.leather_type,
+     price: Number(row.price),
+-    ...(row.discount_price === null ? {} : { discountPrice: Number(row.discount_price) }),
++    ...(effectiveDiscountPrice === undefined ? {} : { discountPrice: effectiveDiscountPrice }),
+     images: row.images,
+     colors: row.colors,
+     sizes: row.sizes,
+@@ -48,9 +51,68 @@ function mapProduct(row: ProductRow): Product {
+     createdAt: row.created_at,
+     published: row.published,
+     videoUrls: row.video_urls,
++    deletedAt: row.deleted_at ?? null,
+   };
+ }
+ 
++interface OfferRow {
++  id: string;
++  discount_type: "percentage" | "fixed";
++  discount_value: number;
++  starts_at: string;
++  ends_at: string;
++  enabled: boolean;
++  offer_products: { product_id: string }[];
++}
++
++async function getCmsProducts(client: NonNullable<ReturnType<typeof getPublicSupabaseClient>>) {
++  const [productResult, offerResult, categoryResult] = await Promise.all([
++    client.from("products").select("*").eq("published", true).is("deleted_at", null).order("created_at", { ascending: false }),
++    client.from("offers").select("id,discount_type,discount_value,starts_at,ends_at,enabled,offer_products(product_id)"),
++    client.from("categories").select("slug,name").eq("published", true),
++  ]);
++  if (productResult.error) throw new Error(`Could not load products: ${productResult.error.message}`);
++  if (offerResult.error) throw new Error(`Could not load active offers: ${offerResult.error.message}`);
++  if (categoryResult.error) throw new Error(`Could not load product categories: ${categoryResult.error.message}`);
++
++  const now = Date.now();
++  const categoryNames = new Map((categoryResult.data ?? []).map((category) => [category.slug, category.name]));
++  const offersByProduct = new Map<string, OfferRow[]>();
++  for (const offer of (offerResult.data ?? []) as unknown as OfferRow[]) {
++    for (const assignment of offer.offer_products ?? []) {
++      const rows = offersByProduct.get(assignment.product_id) ?? [];
++      rows.push(offer);
++      offersByProduct.set(assignment.product_id, rows);
++    }
++  }
++
++  return ((productResult.data ?? []) as ProductRow[]).map((row) => {
++    const relatedOffers = offersByProduct.get(row.id) ?? [];
++    const activeOffer = relatedOffers.find((offer) =>
++      offer.enabled && new Date(offer.starts_at).getTime() <= now && now < new Date(offer.ends_at).getTime(),
++    );
++    const offerRefreshAt = relatedOffers
++      .filter((offer) => offer.enabled)
++      .flatMap((offer) => [offer.starts_at, offer.ends_at])
++      .filter((time) => new Date(time).getTime() > now)
++      .sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0];
++    let discountPrice: number | undefined;
++    if (relatedOffers.length) {
++      if (activeOffer) {
++        const amountOff = activeOffer.discount_type === "percentage"
++          ? Number(row.price) * Number(activeOffer.discount_value) / 100
++          : Number(activeOffer.discount_value);
++        discountPrice = Math.max(0, Math.round((Number(row.price) - amountOff) * 100) / 100);
++      } else if (relatedOffers.every((offer) => offer.enabled && new Date(offer.starts_at).getTime() > now) && row.discount_price !== null) {
++        discountPrice = Number(row.discount_price);
++      }
++    } else if (row.discount_price !== null) {
++      discountPrice = Number(row.discount_price);
++    }
++    return mapProduct(row, discountPrice, categoryNames.get(row.category), offerRefreshAt);
++  });
++}
++
+ /**
+  * Repository contract. The local implementation reads static data.
+  * Swap it for a Supabase/PostgreSQL or REST implementation without touching the UI.
+@@ -67,43 +129,15 @@ const localRepository: ProductRepository = {
+   async getAll() {
+     const client = getPublicSupabaseClient();
+     if (client) {
+-      const { data, error } = await client
+-        .from("products")
+-        .select("*")
+-        .eq("published", true)
+-        .order("created_at", { ascending: false });
+-      if (error) throw new Error(`Could not load products: ${error.message}`);
+-      return (data as ProductRow[]).map(mapProduct);
++      return getCmsProducts(client);
+     }
+     return products;
+   },
+   async getBySlug(slug) {
+-    const client = getPublicSupabaseClient();
+-    if (client) {
+-      const { data, error } = await client
+-        .from("products")
+-        .select("*")
+-        .eq("slug", slug)
+-        .eq("published", true)
+-        .maybeSingle();
+-      if (error) throw new Error(`Could not load product: ${error.message}`);
+-      return data ? mapProduct(data as ProductRow) : undefined;
+-    }
+-    return products.find((p) => p.slug === slug);
++    return (await localRepository.getAll()).find((product) => product.slug === slug);
+   },
+   async getById(id) {
+-    const client = getPublicSupabaseClient();
+-    if (client) {
+-      const { data, error } = await client
+-        .from("products")
+-        .select("*")
+-        .eq("id", id)
+-        .eq("published", true)
+-        .maybeSingle();
+-      if (error) throw new Error(`Could not load product: ${error.message}`);
+-      return data ? mapProduct(data as ProductRow) : undefined;
+-    }
+-    return products.find((p) => p.id === id);
++    return (await localRepository.getAll()).find((product) => product.id === id);
+   },
+   async getCategories() {
+     const client = getPublicSupabaseClient();
+@@ -112,6 +146,7 @@ const localRepository: ProductRepository = {
+         .from("categories")
+         .select("*")
+         .eq("published", true)
++        .order("display_order")
+         .order("name");
+       if (error) throw new Error(`Could not load categories: ${error.message}`);
+       return (data ?? []).map((row) => ({
+@@ -119,10 +154,11 @@ const localRepository: ProductRepository = {
+         name: row.name,
+         description: row.description,
+         image: row.image,
++        displayOrder: row.display_order,
+         published: row.published,
+       })) as Category[];
+     }
+-    return categories;
++    return categories.map((category, displayOrder) => ({ ...category, displayOrder }));
+   },
+   async getCollections() {
+     const client = getPublicSupabaseClient();
+diff --git a/src/types/index.ts b/src/types/index.ts
+index b6d826f..4a489db 100644
+--- a/src/types/index.ts
++++ b/src/types/index.ts
+@@ -16,6 +16,7 @@ export interface Category {
+   name: string;
+   description: string;
+   image: string;
++  displayOrder?: number;
+   published?: boolean;
+ }
+ 
+@@ -29,6 +30,7 @@ export interface Product {
+   name: string;
+   slug: string;
+   category: CategorySlug;
++  categoryName?: string;
+   description: string;
+   leatherType: string;
+   price: number;
+@@ -45,6 +47,21 @@ export interface Product {
+   createdAt: string;
+   published?: boolean;
+   videoUrls?: string[];
++  deletedAt?: string | null;
++  offerRefreshAt?: string;
++}
++
++export type OfferDiscountType = "percentage" | "fixed";
++
++export interface Offer {
++  id: string;
++  name: string;
++  discountType: OfferDiscountType;
++  discountValue: number;
++  startsAt: string;
++  endsAt: string;
++  enabled: boolean;
++  productIds: string[];
+ }
+ 
+ export interface CartItem {
+diff --git a/supabase/migrations/202612170001_phase1_admin_roles_soft_delete.sql b/supabase/migrations/202612170001_phase1_admin_roles_soft_delete.sql
+new file mode 100644
+index 0000000..33507b0
+--- /dev/null
++++ b/supabase/migrations/202612170001_phase1_admin_roles_soft_delete.sql
+@@ -0,0 +1,55 @@
++begin;
++
++-- Admin roles are assigned to authenticated user IDs by a trusted operator.
++-- Public sign-up and access to CMS_ADMIN_EMAIL do not create an admin role.
++create table if not exists public.cms_admin_roles (
++  user_id uuid primary key references auth.users(id) on delete cascade,
++  role text not null default 'admin' check (role = 'admin'),
++  created_at timestamptz not null default now()
++);
++
++alter table public.cms_admin_roles enable row level security;
++revoke all on public.cms_admin_roles from public, anon, authenticated;
++grant select on public.cms_admin_roles to authenticated;
++
++drop policy if exists "Admin users can read own role" on public.cms_admin_roles;
++create policy "Admin users can read own role" on public.cms_admin_roles
++  for select to authenticated using (user_id = auth.uid());
++
++-- Preserve previously linked administrators, but do not promote unclaimed email allowlist rows.
++insert into public.cms_admin_roles (user_id, role)
++select user_id, 'admin'
++from public.cms_admins
++where user_id is not null
++on conflict (user_id) do nothing;
++
++create or replace function public.is_cms_admin()
++returns boolean
++language sql
++stable
++security definer
++set search_path = public, auth
++as $$
++  select exists (
++    select 1
++    from public.cms_admin_roles
++    where user_id = auth.uid()
++      and role = 'admin'
++  );
++$$;
++
++revoke all on function public.is_cms_admin() from public, anon;
++grant execute on function public.is_cms_admin() to anon, authenticated;
++
++drop function if exists public.claim_cms_admin();
++
++alter table public.products
++  add column if not exists deleted_at timestamptz;
++
++comment on table public.cms_admin_roles is
++  'Admin membership. Grant roles to auth.users IDs using a trusted Supabase operator; authenticated users cannot assign roles.';
++
++comment on column public.products.deleted_at is
++  'Soft deletion timestamp. Product rows are retained so existing references remain valid.';
++
++commit;
+diff --git a/supabase/migrations/202612170002_phase2_categories_offers.sql b/supabase/migrations/202612170002_phase2_categories_offers.sql
+new file mode 100644
+index 0000000..3b11798
+--- /dev/null
++++ b/supabase/migrations/202612170002_phase2_categories_offers.sql
+@@ -0,0 +1,179 @@
++begin;
++
++alter table public.categories
++  add column if not exists display_order integer not null default 0;
++
++with preferred(slug, display_order) as (
++  values
++    ('womens-bags', 0),
++    ('tote-bags', 1),
++    ('crossbody-bags', 2),
++    ('mens-wallets', 3),
++    ('womens-wallets', 4),
++    ('leather-belts', 5),
++    ('card-holders', 6),
++    ('laptop-sleeves', 7),
++    ('passport-holders', 8),
++    ('accessories', 9),
++    ('custom-products', 10)
++)
++update public.categories as category
++set display_order = preferred.display_order
++from preferred
++where category.slug = preferred.slug;
++
++with remaining as (
++  select slug, row_number() over (order by name, slug) + 10 as display_order
++  from public.categories
++  where slug not in (
++    'womens-bags', 'tote-bags', 'crossbody-bags', 'mens-wallets', 'womens-wallets',
++    'leather-belts', 'card-holders', 'laptop-sleeves', 'passport-holders', 'accessories', 'custom-products'
++  )
++)
++update public.categories as category
++set display_order = remaining.display_order
++from remaining
++where category.slug = remaining.slug;
++
++create index if not exists categories_display_order_idx
++  on public.categories (display_order, name);
++
++create table if not exists public.offers (
++  id uuid primary key default gen_random_uuid(),
++  name text not null check (length(trim(name)) between 1 and 120),
++  discount_type text not null check (discount_type in ('percentage', 'fixed')),
++  discount_value numeric(12, 2) not null check (discount_value > 0),
++  starts_at timestamptz not null,
++  ends_at timestamptz not null,
++  enabled boolean not null default true,
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now(),
++  check (ends_at > starts_at),
++  check (discount_type <> 'percentage' or discount_value <= 100)
++);
++
++create table if not exists public.offer_products (
++  offer_id uuid not null references public.offers(id) on delete cascade,
++  product_id text not null references public.products(id) on delete restrict,
++  primary key (offer_id, product_id)
++);
++
++create index if not exists offer_products_product_id_idx
++  on public.offer_products (product_id);
++create index if not exists offers_schedule_idx
++  on public.offers (enabled, starts_at, ends_at);
++
++alter table public.offers enable row level security;
++alter table public.offer_products enable row level security;
++
++drop policy if exists "Public can read offer schedules" on public.offers;
++create policy "Public can read offer schedules" on public.offers
++  for select to anon, authenticated using (true);
++drop policy if exists "Admin roles can manage offers" on public.offers;
++create policy "Admin roles can manage offers" on public.offers
++  for all to authenticated using (public.is_cms_admin()) with check (public.is_cms_admin());
++
++drop policy if exists "Public can read offer products" on public.offer_products;
++create policy "Public can read offer products" on public.offer_products
++  for select to anon, authenticated using (true);
++drop policy if exists "Admin roles can manage offer products" on public.offer_products;
++create policy "Admin roles can manage offer products" on public.offer_products
++  for all to authenticated using (public.is_cms_admin()) with check (public.is_cms_admin());
++
++grant select on public.offers, public.offer_products to anon, authenticated;
++grant insert, update, delete on public.offers, public.offer_products to authenticated;
++
++create or replace function public.save_admin_offer(
++  p_id uuid,
++  p_name text,
++  p_discount_type text,
++  p_discount_value numeric,
++  p_starts_at timestamptz,
++  p_ends_at timestamptz,
++  p_enabled boolean,
++  p_product_ids text[]
++)
++returns uuid
++language plpgsql
++security invoker
++set search_path = public, auth
++as $$
++declare
++  v_product_count integer;
++  v_offer_id uuid;
++begin
++  if not public.is_cms_admin() then
++    raise exception 'Administrator access required.' using errcode = '42501';
++  end if;
++  if p_name is null or length(trim(p_name)) not between 1 and 120 then
++    raise exception 'Offer name must be between 1 and 120 characters.' using errcode = '22023';
++  end if;
++  if p_discount_type not in ('percentage', 'fixed') or p_discount_value <= 0 then
++    raise exception 'Choose a valid discount type and amount.' using errcode = '22023';
++  end if;
++  if p_discount_type = 'percentage' and p_discount_value > 100 then
++    raise exception 'Percentage discounts cannot exceed 100%.' using errcode = '22023';
++  end if;
++  if p_ends_at <= p_starts_at then
++    raise exception 'The end time must be after the start time.' using errcode = '22023';
++  end if;
++  if coalesce(cardinality(p_product_ids), 0) = 0 or cardinality(p_product_ids) > 200 then
++    raise exception 'Select between 1 and 200 products.' using errcode = '22023';
++  end if;
++  if (select count(distinct chosen.product_id) from unnest(p_product_ids) as chosen(product_id)) <> cardinality(p_product_ids) then
++    raise exception 'Select each product only once.' using errcode = '22023';
++  end if;
++
++  select count(*) into v_product_count
++  from public.products
++  where id = any(p_product_ids) and deleted_at is null;
++  if v_product_count <> cardinality(p_product_ids) then
++    raise exception 'One or more selected products are unavailable.' using errcode = 'P0002';
++  end if;
++  if p_discount_type = 'fixed' and exists (
++    select 1 from public.products
++    where id = any(p_product_ids) and deleted_at is null and price <= p_discount_value
++  ) then
++    raise exception 'A fixed discount must be lower than each selected product price.' using errcode = '22023';
++  end if;
++
++  perform pg_advisory_xact_lock(8246117, 1);
++  if p_enabled and exists (
++    select 1
++    from public.offers as other_offer
++    join public.offer_products as assignment on assignment.offer_id = other_offer.id
++    where other_offer.enabled
++      and other_offer.id <> p_id
++      and other_offer.starts_at < p_ends_at
++      and other_offer.ends_at > p_starts_at
++      and assignment.product_id = any(p_product_ids)
++  ) then
++    raise exception 'These products already have an enabled offer during part of this time range.' using errcode = '23P01';
++  end if;
++
++  insert into public.offers (id, name, discount_type, discount_value, starts_at, ends_at, enabled, updated_at)
++  values (p_id, trim(p_name), p_discount_type, p_discount_value, p_starts_at, p_ends_at, p_enabled, now())
++  on conflict (id) do update set
++    name = excluded.name,
++    discount_type = excluded.discount_type,
++    discount_value = excluded.discount_value,
++    starts_at = excluded.starts_at,
++    ends_at = excluded.ends_at,
++    enabled = excluded.enabled,
++    updated_at = now()
++  returning id into v_offer_id;
++
++  delete from public.offer_products where offer_id = v_offer_id;
++  insert into public.offer_products (offer_id, product_id)
++  select v_offer_id, chosen.product_id from unnest(p_product_ids) as chosen(product_id);
++  return v_offer_id;
++end;
++$$;
++
++revoke all on function public.save_admin_offer(uuid, text, text, numeric, timestamptz, timestamptz, boolean, text[]) from public, anon;
++grant execute on function public.save_admin_offer(uuid, text, text, numeric, timestamptz, timestamptz, boolean, text[]) to authenticated;
++
++comment on table public.offers is
++  'Scheduled percentage or fixed EGP discounts. Active status is computed from starts_at and ends_at at read time.';
++
++commit;

@@ -2,7 +2,6 @@ import Link from "next/link";
 import { Facebook, Instagram, MapPin, MessageCircle, Clock, Mail, Phone } from "lucide-react";
 import { Logo } from "@/components/shared/Logo";
 import { footerCompanyLinks, footerShopLinks } from "@/data/navigation";
-import { siteConfig } from "@/lib/site";
 import { buildTelLink, buildWhatsAppLink } from "@/utils/whatsapp";
 import type { defaultSiteContent } from "@/data/siteContent";
 
@@ -23,6 +22,9 @@ export function Footer({ settings }: { settings: (typeof defaultSiteContent)["se
             </a>
             <a href={settings.facebook} target="_blank" rel="noopener noreferrer" aria-label="HY on Facebook" className={socialLink}>
               <Facebook className="h-5 w-5" aria-hidden />
+            </a>
+            <a href={settings.tiktok} target="_blank" rel="noopener noreferrer" aria-label="HY on TikTok" className={socialLink}>
+              <span className="text-xs font-semibold" aria-hidden>TikTok</span>
             </a>
             <a href={buildWhatsAppLink(undefined, settings.whatsappNumber)} target="_blank" rel="noopener noreferrer" aria-label="Chat with HY on WhatsApp" className={socialLink}>
               <MessageCircle className="h-5 w-5" aria-hidden />

@@ -2,15 +2,17 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Minus, Plus, ShoppingBag } from "lucide-react";
+import { MessageCircle, Minus, Plus, ShoppingBag } from "lucide-react";
 import { getCategoryName } from "@/data/categories";
 import { useCart } from "@/context/CartContext";
 import { WishlistButton } from "@/components/products/WishlistButton";
 import { ProductGrid } from "@/components/products/ProductGrid";
 import { useOfferRefresh } from "@/hooks/useOfferRefresh";
 import { SmartImage } from "@/components/shared/SmartImage";
+import { ProductGallery } from "@/components/products/ProductGallery";
 import { Container } from "@/components/shared/Container";
 import { formatPrice } from "@/utils/format";
+import { buildProductWhatsAppMessage, buildPublicProductUrl, buildWhatsAppLink } from "@/utils/whatsapp";
 import type { Product } from "@/types";
 
 export function ProductDetails({ product, related }: { product: Product; related: Product[] }) {
@@ -25,6 +27,15 @@ export function ProductDetails({ product, related }: { product: Product; related
     .filter((item) => item.productId === product.id)
     .reduce((sum, item) => sum + item.quantity, 0);
   const remaining = Math.max(0, product.stock - inCart);
+  const publicProductUrl = buildPublicProductUrl(product.slug);
+  const whatsappOrderMessage = buildProductWhatsAppMessage({
+    productName: product.name,
+    productUrl: publicProductUrl,
+    color,
+    size: size || "One size",
+    quantity,
+  });
+  const whatsappOrderLink = buildWhatsAppLink(whatsappOrderMessage, "201095789460");
 
   function addToCart() {
     const addQuantity = Math.min(quantity, remaining);
@@ -46,12 +57,18 @@ export function ProductDetails({ product, related }: { product: Product; related
           <span className="mx-2">/</span><span>{product.name}</span>
         </nav>
         <div className="grid gap-10 lg:grid-cols-2 lg:gap-16">
-          <div className="grid gap-4 sm:grid-cols-2">
-            {product.images.map((image, index) => (
-              <div key={image} className="ambient-image-frame product-detail-light relative aspect-[4/5] overflow-hidden bg-sand/50">
-                <SmartImage src={image} alt={`${product.name}${index ? ", alternate view" : ""}`} label={product.name} sizes="(min-width: 1024px) 25vw, 50vw" priority={index === 0} />
+          <div className="min-w-0">
+            {product.slug === "nile-tote" ? (
+              <ProductGallery productName={product.name} images={product.images} />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {product.images.map((image, index) => (
+                  <div key={image} className="ambient-image-frame product-detail-light relative aspect-[4/5] overflow-hidden bg-sand/50">
+                    <SmartImage src={image} alt={`${product.name}${index ? ", alternate view" : ""}`} label={product.name} sizes="(min-width: 1024px) 25vw, 50vw" priority={index === 0} />
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
             {(product.videoUrls ?? []).map((video) => (
               <div key={video} className="relative aspect-[4/5] overflow-hidden bg-ink">
                 <video src={video} controls playsInline preload="metadata" className="h-full w-full object-contain" aria-label={`${product.name} product video`} />
@@ -105,6 +122,15 @@ export function ProductDetails({ product, related }: { product: Product; related
               </button>
               <WishlistButton productId={product.id} productName={product.name} className="border border-sand" />
             </div>
+            <a
+              href={whatsappOrderLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary mt-4 w-full"
+            >
+              <MessageCircle aria-hidden="true" className="h-4 w-4" />
+              Order via WhatsApp
+            </a>
             {added ? <p role="status" className="mt-4 text-sm text-leather">{addedQuantity} added to your cart. <Link href="/cart" className="underline">View cart</Link></p> : null}
             {product.stock > 0 && product.stock <= 3 && remaining > 0 ? <p className="mt-4 text-sm text-leather">Only {remaining} left to add</p> : null}
             <dl className="mt-8 border-t border-sand">

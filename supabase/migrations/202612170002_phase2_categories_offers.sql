@@ -112,7 +112,7 @@ begin
     raise exception 'Choose a valid discount type and amount.' using errcode = '22023';
   end if;
   if p_discount_type = 'percentage' and p_discount_value > 100 then
-    raise exception 'Percentage discounts cannot exceed 100%.' using errcode = '22023';
+    raise exception 'Percentage discounts cannot exceed 100%%.' using errcode = '22023';
   end if;
   if p_ends_at <= p_starts_at then
     raise exception 'The end time must be after the start time.' using errcode = '22023';
